@@ -4,34 +4,30 @@ import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
 import {
-  Activity,
-  Camera,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Crosshair,
   Eye,
   EyeOff,
   Focus,
   Grid,
-  Hammer,
   Layers,
   ListTree,
-  PanelRightClose,
-  PanelRightOpen,
   RotateCcw,
   RotateCw,
   Shield,
-  Swords,
   X,
-  Zap,
 } from 'lucide-react'
 import { MechModel, type CustomCameraTarget } from './components/MechModel'
-import { createIndustrialStudioEnvMap } from './utils/studioEnv'
 import { BootOverlay } from './components/BootOverlay'
+import {
+  createBrightStudioBackgroundTexture,
+  createIndustrialStudioEnvMap,
+} from './utils/studioEnv'
 import {
   CAMERA_PRESETS,
   UNIT_SPECS,
-  type CameraPresetGroup,
   type CameraPresetId,
 } from './assemblyConfig'
 import {
@@ -42,8 +38,10 @@ import {
   type ActionShowcaseMode,
   type JgrAssemblyGroupId,
   type JgrPartId,
-  type MeleeWeaponMode,
 } from './data/jgr001Catalog'
+
+// 常量固定数组：严禁在 JSX 中传入内联数组字面量，防止每次重渲染重置 OrbitControls.target！
+const INITIAL_ORBIT_TARGET: [number, number, number] = [0.4, 5.6, 0]
 
 const SUBSYSTEM_SHORTCUTS: {
   id: CameraPresetId
@@ -55,67 +53,75 @@ const SUBSYSTEM_SHORTCUTS: {
   {
     id: 'head',
     code: 'SYS-01',
-    title: '重装高达头雕与火神炮',
-    subtitle: '莫西干主摄 · 双层 V 型天线 · 60mm 火神炮',
-    metric: '光学在线',
+    title: '重构凤翅战盔与炽金丹凤眼',
+    subtitle: '放大双层炽金丹凤目镜 · 流线重枣面甲 · 胸前五绺长髯',
+    metric: '武圣头雕',
   },
   {
     id: 'core',
     code: 'SYS-02',
-    title: '中央等离子涡轮炉芯',
-    subtitle: '八螺栓钢护环 · 十二叶高速转子',
-    metric: '3,850 MW',
+    title: '精密硬表面机械八卦核能炉',
+    subtitle: '八组实体阴阳爻机械卦条 · 24齿啮合环 · S曲线太极',
+    metric: '4,600 MW',
   },
   {
     id: 'shoulder',
     code: 'SYS-03',
-    title: '重工肩甲与外露液压组',
-    subtitle: '同心齿轮转轴鼓 · 双联古铜液压缸',
-    metric: '42.0 MPa',
+    title: '左肩「忠」· 右肩「义」浮雕巨肩',
+    subtitle: '锻造古青铜立体浮雕 × 重枣红盾铭牌 · 弧面战舰肩甲',
+    metric: '忠义浮雕',
   },
   {
     id: 'weapon',
     code: 'SYS-04',
-    title: '重拳与 I-19 等离子炮',
-    subtitle: '精密五指重拳 · 冲击锤 / 热能刃 / 变形离子炮',
-    metric: '三模在线',
+    title: '13.2m 青龙偃月重工热能大刀',
+    subtitle: '双持合劲无缝衔接 · 龙头青铜护手 · 炽橙热能刃',
+    metric: '1.32×高',
   },
   {
     id: 'thruster',
     code: 'SYS-05',
-    title: '背部对称双动力推进器',
-    subtitle: '大口径斜下喷口 · 过载悬停喷焰',
-    metric: '热态待命',
+    title: '5 片三段及踝垂坠重装机械披风',
+    subtitle: '及踝梯形展开 · 玄青绿外甲×重枣内衬 · 古铜配重下摆',
+    metric: '及踝长袍',
   },
   {
     id: 'kneeFoot',
     code: 'SYS-06',
-    title: '旋转膝轴鼓与楔形战靴',
-    subtitle: '攻城膝盾 · 悬浮护踝 · 分离式重钢足弓',
-    metric: '1,850 t',
+    title: '全包裹腹甲与跟腱重靴',
+    subtitle: '360° 密实腹甲玉带 · 四向战裙 · 三趾液压重靴',
+    metric: '2,480 t',
   },
 ]
 
+/** 独立状态徽标：仅由 DOM Ref 驱动悬停提示，鼠标划过 3D 机甲时零 React 重渲染！ */
 function App() {
   const orbitRef = useRef<OrbitControlsImpl | null>(null)
   const fpsElementRef = useRef<HTMLSpanElement | null>(null)
   const frameTimeElementRef = useRef<HTMLSpanElement | null>(null)
+  const hoverCardRef = useRef<HTMLDivElement | null>(null)
+  const hoverIdRef = useRef<HTMLSpanElement | null>(null)
+  const hoverMassRef = useRef<HTMLSpanElement | null>(null)
+  const hoverNameRef = useRef<HTMLDivElement | null>(null)
+  const hoverStatusRef = useRef<HTMLDivElement | null>(null)
+  const actionCardRef = useRef<HTMLDivElement | null>(null)
+
   const bootSceneRef = useRef({
     progress: 0,
     active: true,
   })
+  const envMapRef = useRef<THREE.Texture | null>(null)
+  const bgTexRef = useRef<THREE.Texture | null>(null)
 
   const [bootKey, setBootKey] = useState(0)
   const [bootDone, setBootDone] = useState(false)
   const [rendererReady, setRendererReady] = useState(false)
   const [firstFrameReady, setFirstFrameReady] = useState(false)
-  const [showWelcomeBanner, setShowWelcomeBanner] = useState(false)
-
-  const envMapRef = useRef<THREE.Texture | null>(null)
 
   useEffect(() => {
     return () => {
       envMapRef.current?.dispose()
+      bgTexRef.current?.dispose()
     }
   }, [])
 
@@ -125,19 +131,16 @@ function App() {
   const [presetTrigger, setPresetTrigger] = useState(0)
   const [customCameraTarget, setCustomCameraTarget] =
     useState<CustomCameraTarget | null>(null)
-  const [cameraGroupTab, setCameraGroupTab] =
-    useState<CameraPresetGroup>('overview')
 
   const [exploded, setExploded] = useState(false)
   const [cutaway, setCutaway] = useState(false)
   const [wireframeMode, setWireframeMode] = useState(false)
   const [showcase, setShowcase] = useState(false)
-  const [weaponMode, setWeaponMode] = useState<MeleeWeaponMode>('impact')
-  const [actionMode, setActionMode] = useState<ActionShowcaseMode>('standby')
+  const [actionMode, setActionMode] = useState<ActionShowcaseMode>('stance')
+
+  // 右侧「结构检视器」支持顶部醒目【收起面板】平滑滑出右侧，仅留边缘【展开面板】标签
   const [drawerOpen, setDrawerOpen] = useState(true)
 
-  // 29 独立部件工程检视状态
-  const [hoveredPart, setHoveredPart] = useState<JgrPartId | null>(null)
   const [selectedPart, setSelectedPart] = useState<JgrPartId | null>(null)
   const [hiddenParts, setHiddenParts] = useState<Set<JgrPartId>>(
     () => new Set(),
@@ -154,22 +157,35 @@ function App() {
     Legs: false,
   })
 
+  // 纯 DOM Ref 更新悬停卡片（0 React setState，彻底消除 3D 视口划动卡顿与视角抖动！）
+  const handleHoverPart = useCallback((id: JgrPartId | null) => {
+    const hCard = hoverCardRef.current
+    const aCard = actionCardRef.current
+    if (!hCard || !aCard) return
+    if (id) {
+      const spec = JGR_PART_CATALOG[id]
+      if (hoverIdRef.current) hoverIdRef.current.textContent = spec.id
+      if (hoverMassRef.current) hoverMassRef.current.textContent = spec.mass
+      if (hoverNameRef.current) hoverNameRef.current.textContent = spec.cnName
+      if (hoverStatusRef.current)
+        hoverStatusRef.current.textContent = spec.status
+      hCard.style.display = 'block'
+      aCard.style.display = 'none'
+    } else {
+      hCard.style.display = 'none'
+      aCard.style.display = 'block'
+    }
+  }, [])
+
   const handleFirstFrame = useCallback(() => {
     setFirstFrameReady(true)
   }, [])
 
   const handleBootComplete = useCallback(() => {
     setBootDone(true)
-    setActivePreset('front')
+    setActivePreset('front45')
     setPresetTrigger((n) => n + 1)
-    setShowWelcomeBanner(true)
   }, [])
-
-  useEffect(() => {
-    if (!showWelcomeBanner) return
-    const timer = window.setTimeout(() => setShowWelcomeBanner(false), 3200)
-    return () => window.clearTimeout(timer)
-  }, [showWelcomeBanner])
 
   const selectCameraPreset = useCallback((id: CameraPresetId) => {
     setCustomCameraTarget(null)
@@ -202,11 +218,8 @@ function App() {
   const togglePartVisibility = useCallback((id: JgrPartId) => {
     setHiddenParts((prev) => {
       const next = new Set(prev)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-      }
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
       return next
     })
   }, [])
@@ -216,22 +229,12 @@ function App() {
   }, [])
 
   const handleToggleExploded = useCallback(() => {
-    setExploded((prev) => {
-      const next = !prev
-      if (next) setActionMode('standby')
-      return next
-    })
+    setExploded((prev) => !prev)
   }, [])
 
   const handleSelectAction = useCallback((mode: ActionShowcaseMode) => {
     setActionMode(mode)
-    if (mode !== 'standby') {
-      setExploded(false)
-      const spec = ACTION_SHOWCASES.find((a) => a.id === mode)
-      if (spec?.recommendedWeapon) {
-        setWeaponMode(spec.recommendedWeapon)
-      }
-    }
+    setExploded(false)
   }, [])
 
   const handleRestoreFull = useCallback(() => {
@@ -239,24 +242,21 @@ function App() {
     setCutaway(false)
     setWireframeMode(false)
     setShowcase(false)
-    setActionMode('standby')
-    setWeaponMode('impact')
+    setActionMode('stance')
     setHiddenParts(new Set())
     setSelectedPart(null)
-    selectCameraPreset('front')
+    selectCameraPreset('front45')
   }, [selectCameraPreset])
 
-  const handleReplay = () => {
+  const handleReplayBoot = () => {
     bootSceneRef.current.progress = 0
     bootSceneRef.current.active = true
-    setShowWelcomeBanner(false)
     setExploded(false)
     setCutaway(false)
     setWireframeMode(false)
     setShowcase(false)
-    setActionMode('standby')
-    setWeaponMode('impact')
-    setHoveredPart(null)
+    setActionMode('stance')
+    handleHoverPart(null)
     setSelectedPart(null)
     setHiddenParts(new Set())
     setBootDone(false)
@@ -267,16 +267,10 @@ function App() {
     setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
   }
 
-  const visiblePresets = useMemo(
-    () => CAMERA_PRESETS.filter((p) => p.group === cameraGroupTab),
-    [cameraGroupTab],
-  )
-
   const selectedSpec = selectedPart ? JGR_PART_CATALOG[selectedPart] : null
-  const hoveredSpec = hoveredPart ? JGR_PART_CATALOG[hoveredPart] : null
-  const activeInspectSpec = hoveredSpec ?? selectedSpec
   const activeActionSpec = useMemo(
-    () => ACTION_SHOWCASES.find((a) => a.id === actionMode)!,
+    () =>
+      ACTION_SHOWCASES.find((a) => a.id === actionMode) ?? ACTION_SHOWCASES[0],
     [actionMode],
   )
   const visibleCount = ALL_JGR_PART_IDS.length - hiddenParts.size
@@ -285,25 +279,34 @@ function App() {
     cutaway ||
     wireframeMode ||
     showcase ||
-    actionMode !== 'standby' ||
-    weaponMode !== 'impact' ||
+    actionMode !== 'stance' ||
     hiddenParts.size > 0
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#edf1f6] text-slate-900 select-none">
-      {/* 35° 电影中长焦透视 + 刚体多材质合并 + 120FPS 特征棱线框 + 同步 PMREM 高反差工业反射 */}
+    <div className="relative w-screen h-screen overflow-hidden bg-[#e6ecf2] text-slate-800 select-none">
+      {/* 60+ FPS 原生抗锯齿亮灰白工业影棚（零 EffectComposer / 切线法线+金属度四通道贴图 / BVH 加速 / 自适应 DPR） */}
       <Canvas
         className="fixed inset-0 w-full h-full"
-        dpr={[1, 1.5]}
-        camera={{ position: [0, -0.22, 9.1], fov: 35, near: 0.1, far: 80 }}
+        dpr={[1, 1.35]}
+        shadows
+        camera={{ position: [0.3, 5.2, 24.0], fov: 35, near: 0.2, far: 150 }}
         gl={{
           antialias: true,
           stencil: false,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.12,
+          toneMappingExposure: 1.15,
         }}
         onCreated={({ gl, scene }) => {
+          gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35))
+          gl.shadowMap.enabled = true
+          gl.shadowMap.type = THREE.PCFShadowMap
+
+          const bgTex = createBrightStudioBackgroundTexture()
+          bgTexRef.current = bgTex
+          scene.background = bgTex
+          scene.fog = new THREE.FogExp2(0xe6ecf2, 0.011)
+
           const envTex = createIndustrialStudioEnvMap(gl)
           envMapRef.current = envTex
           scene.environment = envTex
@@ -313,8 +316,6 @@ function App() {
           if (bootDone) setSelectedPart(null)
         }}
       >
-        <color attach="background" args={['#edf1f6']} />
-
         <MechModel
           bootDone={bootDone}
           bootSceneRef={bootSceneRef}
@@ -326,12 +327,10 @@ function App() {
           cutaway={cutaway}
           wireframeMode={wireframeMode}
           showcase={showcase}
-          weaponMode={weaponMode}
           actionMode={actionMode}
-          hoveredPart={hoveredPart}
           selectedPart={selectedPart}
           hiddenParts={hiddenParts}
-          onHoverPart={setHoveredPart}
+          onHoverPart={handleHoverPart}
           onSelectPart={handleSelectPart}
           fpsElementRef={fpsElementRef}
           frameTimeElementRef={frameTimeElementRef}
@@ -342,19 +341,20 @@ function App() {
           ref={orbitRef}
           makeDefault
           enabled={bootDone}
+          target={INITIAL_ORBIT_TARGET}
           enableDamping
           dampingFactor={0.08}
           enablePan
           enableZoom
-          minDistance={1.8}
-          maxDistance={17}
-          minPolarAngle={0.04}
-          maxPolarAngle={Math.PI - 0.04}
+          minDistance={3.4}
+          maxDistance={42}
+          minPolarAngle={0.05}
+          maxPolarAngle={Math.PI - 0.05}
           onStart={handleUserOrbitStart}
         />
       </Canvas>
 
-      {/* 《环太平洋 1》风格整备吊装启动遥测界面 */}
+      {/* ==================== 28 秒《环太平洋》万吨重工吊装整备启动动画 ==================== */}
       {!bootDone && (
         <BootOverlay
           key={bootKey}
@@ -366,38 +366,38 @@ function App() {
         />
       )}
 
-      {/* 严谨工业数字孪生工程主控台（四角绝对锚定，悬停/点击零回流抖动、零文字消失） */}
+      {/* ==================== 工程主控台（完整顶部导航栏 + 可折叠右侧检视器 + 底部极简招式胶囊） ==================== */}
       {bootDone && (
         <>
-          {/* ==================== 左上角：固定锚定机体铭牌（含 FPS 遥测）+ 独立悬停读数槽 ==================== */}
-          <div className="fixed top-4 left-4 z-30 flex flex-col gap-2 w-[238px] pointer-events-none">
-            <div className="eng-panel eng-corners pointer-events-auto">
-              <div className="eng-panel-dark px-3 py-1.5 flex items-center justify-between">
+          {/* 左上角：武圣关羽重工铭牌 + 实时 FPS/ms + 零重渲染悬停/招式状态卡 */}
+          <div className="fixed top-4 left-4 z-30 flex flex-col gap-2 w-[250px] pointer-events-none">
+            <div className="studio-card rounded-xl overflow-hidden pointer-events-auto">
+              <div className="bg-[#1b332a] px-3.5 py-2 flex items-center justify-between text-white">
                 <div className="flex items-center gap-1.5">
-                  <Crosshair size={13} className="text-[#e8792a]" />
-                  <span className="text-[11px] font-bold tracking-[0.18em] text-white">
-                    泰坦锻造 · 精检总控
+                  <Crosshair size={13} className="text-[#d6b36a]" />
+                  <span className="text-[11.5px] font-bold tracking-[0.14em]">
+                    泰坦锻造 · 武圣总控
                   </span>
                 </div>
-                <span className="font-mono-tech text-[10px] px-1.5 py-0.5 bg-[#d96b1f] text-white font-bold">
-                  一号机
+                <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#7a1919] text-white font-bold">
+                  GY-001
                 </span>
               </div>
 
-              <div className="p-2.5">
+              <div className="px-3.5 py-2.5">
                 <div className="flex items-baseline justify-between">
                   <span className="text-base font-bold tracking-wider text-slate-900">
-                    JGR-001 铁壁
+                    关圣帝君 · 重工
                   </span>
-                  <span className="text-[10px] font-semibold text-[#c25711]">
-                    重型近战突击型
+                  <span className="text-[10px] font-bold text-[#8a682c]">
+                    万吨重装战将
                   </span>
                 </div>
 
-                <div className="grid grid-cols-4 gap-1 mt-2 pt-2 border-t border-slate-900/12">
+                <div className="grid grid-cols-4 gap-1 mt-2 pt-2 border-t border-slate-200">
                   {UNIT_SPECS.map((spec) => (
                     <div key={spec.label} className="min-w-0">
-                      <div className="text-[9.5px] text-slate-500 truncate">
+                      <div className="text-[9.5px] text-slate-400 truncate">
                         {spec.label}
                       </div>
                       <div className="font-mono-tech text-[10.5px] font-bold text-slate-900 mt-0.5">
@@ -407,10 +407,9 @@ function App() {
                   ))}
                 </div>
 
-                {/* 内置实时 FPS + 帧耗时遥测（独立不挤占顶部导航栏宽度） */}
-                <div className="mt-2 pt-1.5 border-t border-slate-900/10 flex items-center justify-between text-[10.5px]">
+                <div className="mt-2 pt-1.5 border-t border-slate-200/80 flex items-center justify-between text-[10.5px]">
                   <span className="flex items-center gap-1.5 text-slate-500">
-                    <span className="w-1.5 h-1.5 bg-emerald-600" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                     <span>实时渲染遥测</span>
                   </span>
                   <span className="flex items-center gap-1.5 font-mono-tech">
@@ -429,82 +428,76 @@ function App() {
               </div>
             </div>
 
-            {/* 独立固定槽位显示悬停模块/动作说明/欢迎提示，绝对不影响右上导航栏排布！ */}
-            {activeInspectSpec ? (
-              <div className="eng-panel px-3 py-2 border-l-2 border-l-[#d96b1f]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-tech text-[11px] font-bold text-[#c25711]">
-                    {activeInspectSpec.id}
-                  </span>
-                  <span className="font-mono-tech text-[10px] text-slate-500">
-                    {activeInspectSpec.mass}
-                  </span>
-                </div>
-                <div className="text-xs font-bold text-slate-900 mt-0.5">
-                  {activeInspectSpec.cnName}
-                </div>
-                <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
-                  {activeInspectSpec.status}
-                </div>
+            {/* 零重渲染悬停信息卡（由 DOM Ref 直接切换显示） */}
+            <div
+              ref={hoverCardRef}
+              style={{ display: 'none' }}
+              className="studio-card rounded-xl px-3.5 py-2 border-l-4 border-l-[#8a682c]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  ref={hoverIdRef}
+                  className="font-mono-tech text-[10.5px] font-bold text-[#8a682c]"
+                />
+                <span
+                  ref={hoverMassRef}
+                  className="font-mono-tech text-[10px] text-slate-400"
+                />
               </div>
-            ) : actionMode !== 'standby' ? (
-              <div className="eng-panel px-3 py-2 border-l-2 border-l-[#0e7490]">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0e7490]">
-                  <Activity size={12} />
-                  <span>正在演示：{activeActionSpec.cnLabel}</span>
-                </div>
-                <div className="text-[11px] text-slate-600 mt-0.5 leading-4">
-                  {activeActionSpec.description}
-                </div>
-              </div>
-            ) : showWelcomeBanner ? (
-              <div className="eng-panel px-3 py-2 border-l-2 border-l-emerald-600 text-[11px] font-semibold text-slate-700">
-                指挥官权限已激活 · 29 组独立刚体支持点选与动作演示
-              </div>
-            ) : null}
-          </div>
-
-          {/* ==================== 右上角：抗抖动固定工程导航总控条（零重叠、零白字白底） ==================== */}
-          <div className="fixed top-4 right-4 z-30 flex items-center justify-end gap-1 pointer-events-auto">
-            {/* 三模双臂武器切换（冲击拳 / 伸缩刃 / 环太平洋离子炮） */}
-            <div className="eng-panel h-[31px] px-0.5 flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setWeaponMode('impact')}
-                className={`eng-seg-btn ${
-                  weaponMode === 'impact' ? 'eng-seg-btn-dark' : ''
-                }`}
-              >
-                <Hammer size={12} />
-                <span>冲击拳</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setWeaponMode('blade')}
-                className={`eng-seg-btn ${
-                  weaponMode === 'blade' ? 'eng-seg-btn-orange' : ''
-                }`}
-              >
-                <Swords size={12} />
-                <span>伸缩刃</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setWeaponMode('plasma')}
-                className={`eng-seg-btn ${
-                  weaponMode === 'plasma' ? 'eng-seg-btn-cyan' : ''
-                }`}
-              >
-                <Zap size={12} />
-                <span>离子炮</span>
-              </button>
+              <div
+                ref={hoverNameRef}
+                className="text-xs font-bold text-slate-900 mt-0.5"
+              />
+              <div
+                ref={hoverStatusRef}
+                className="text-[10.5px] text-emerald-700 font-semibold mt-0.5"
+              />
             </div>
 
-            {/* 视图与结构检视按钮（固定文案、固定字重、明确高对比激活态，永不白字白底、永不移位！） */}
+            <div
+              ref={actionCardRef}
+              className="studio-card rounded-xl px-3.5 py-2 border-l-4 border-l-[#1b332a]"
+            >
+              {selectedSpec ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono-tech text-[10.5px] font-bold text-[#8a682c]">
+                      {selectedSpec.id}
+                    </span>
+                    <span className="font-mono-tech text-[10px] text-slate-400">
+                      {selectedSpec.mass}
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-slate-900 mt-0.5">
+                    {selectedSpec.cnName}
+                  </div>
+                  <div className="text-[10.5px] text-emerald-700 font-semibold mt-0.5">
+                    {selectedSpec.status}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-[11px] font-bold text-slate-900">
+                    {exploded
+                      ? '29 刚体结构爆炸拆解中'
+                      : activeActionSpec.cnLabel}
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 mt-0.5 leading-4">
+                    {exploded
+                      ? '已切至工程基准姿态，支持点选任意重钢模块与单独隐藏检视。'
+                      : activeActionSpec.description}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* ==================== 完整恢复：右上角抗抖动工程导航总控条 ==================== */}
+          <div className="fixed top-4 right-4 z-30 flex items-center justify-end gap-1.5 pointer-events-auto">
             <button
               type="button"
               onClick={() => setCutaway((v) => !v)}
-              className={`eng-nav-btn ${cutaway ? 'eng-nav-btn-dark' : ''}`}
+              className={`nav-btn ${cutaway ? 'nav-btn-jade' : ''}`}
             >
               <Eye size={13} />
               <span>内构透视</span>
@@ -513,9 +506,7 @@ function App() {
             <button
               type="button"
               onClick={() => setWireframeMode((v) => !v)}
-              className={`eng-nav-btn ${
-                wireframeMode ? 'eng-nav-btn-dark' : ''
-              }`}
+              className={`nav-btn ${wireframeMode ? 'nav-btn-jade' : ''}`}
             >
               <Grid size={13} />
               <span>拓扑线框</span>
@@ -524,7 +515,7 @@ function App() {
             <button
               type="button"
               onClick={handleToggleExploded}
-              className={`eng-nav-btn ${exploded ? 'eng-nav-btn-orange' : ''}`}
+              className={`nav-btn ${exploded ? 'nav-btn-red' : ''}`}
             >
               <Layers size={13} />
               <span>爆炸拆解</span>
@@ -533,20 +524,17 @@ function App() {
             <button
               type="button"
               onClick={() => setShowcase((v) => !v)}
-              className={`eng-nav-btn ${showcase ? 'eng-nav-btn-dark' : ''}`}
+              className={`nav-btn ${showcase ? 'nav-btn-bronze' : ''}`}
             >
               <RotateCw size={13} />
               <span>自动巡检</span>
             </button>
 
-            {/* 一键复位常驻占位（未变更时置灰禁用，防止动态挂载导致整排导航栏左右跳动） */}
             <button
               type="button"
               onClick={handleRestoreFull}
               disabled={!isModifiedState}
-              className={`eng-nav-btn ${
-                isModifiedState ? 'eng-nav-btn-emerald' : ''
-              }`}
+              className={`nav-btn ${isModifiedState ? 'nav-btn-bronze' : ''}`}
             >
               <Shield size={13} />
               <span>一键复位</span>
@@ -554,385 +542,392 @@ function App() {
 
             <button
               type="button"
-              onClick={handleReplay}
-              className="eng-nav-btn eng-nav-btn-dark"
+              onClick={handleReplayBoot}
+              className="nav-btn nav-btn-jade"
             >
               <RotateCcw size={13} />
               <span>重播整备</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setDrawerOpen((v) => !v)}
-              className="eng-nav-btn px-2"
-              title={drawerOpen ? '收起工程检视抽屉' : '展开工程检视抽屉'}
-            >
-              {drawerOpen ? (
-                <PanelRightClose size={15} />
-              ) : (
-                <PanelRightOpen size={15} />
-              )}
-            </button>
           </div>
 
-          {/* ==================== 右侧可折叠工程检视器（独立锚定，不随顶部或悬停位移） ==================== */}
-          {drawerOpen && (
-            <div className="fixed top-[64px] right-4 bottom-[64px] z-20 hidden md:flex items-center pointer-events-none">
-              <div className="flex flex-col w-[304px] max-h-full eng-panel eng-corners overflow-hidden pointer-events-auto">
-                {/* 抽屉深枪灰顶栏与双页签切换 */}
-                <div className="eng-panel-dark px-3.5 py-2 flex items-center justify-between shrink-0">
-                  <span className="text-[11px] font-bold tracking-[0.16em]">
-                    模块结构工程检视器
-                  </span>
-                  <span className="font-mono-tech text-[10px] text-[#e8792a]">
-                    可见 {visibleCount}/29
-                  </span>
-                </div>
+          {/* ==================== 右边缘：收起态常驻【展开面板】小标签 ==================== */}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="展开结构检视器面板"
+            className={`fixed top-1/2 right-0 -translate-y-1/2 z-30 studio-card rounded-l-xl border-r-0 px-2 py-4 flex flex-col items-center gap-1.5 text-slate-800 hover:bg-[#1b332a] hover:text-white cursor-pointer transition-transform duration-300 ease-out will-change-transform ${
+              drawerOpen
+                ? 'translate-x-full pointer-events-none'
+                : 'translate-x-0'
+            }`}
+          >
+            <ChevronLeft size={16} />
+            <span
+              className="text-xs font-bold tracking-widest"
+              style={{ writingMode: 'vertical-rl' }}
+            >
+              展开面板
+            </span>
+          </button>
 
-                <div className="flex border-b border-slate-900/12 bg-slate-100 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setInspectorTab('info')}
-                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
-                      inspectorTab === 'info'
-                        ? 'bg-white text-slate-950 border-b-2 border-[#d96b1f]'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <Shield size={12} />
-                    <span>模块档案</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInspectorTab('tree')}
-                    className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
-                      inspectorTab === 'tree'
-                        ? 'bg-white text-slate-950 border-b-2 border-[#d96b1f]'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <ListTree size={12} />
-                    <span>总成显隐树</span>
-                  </button>
-                </div>
+          {/* ==================== 右侧可折叠「结构检视器」面板 ==================== */}
+          <aside
+            className={`fixed top-[58px] right-4 bottom-20 z-20 w-[306px] studio-card rounded-xl flex flex-col overflow-hidden transition-transform duration-300 ease-out will-change-transform ${
+              drawerOpen
+                ? 'translate-x-0'
+                : 'translate-x-[calc(100%+24px)] pointer-events-none'
+            }`}
+          >
+            <div className="px-3.5 py-2.5 flex items-center justify-between border-b border-slate-200 bg-slate-50/90 shrink-0">
+              <div className="flex items-center gap-2">
+                <Crosshair size={14} className="text-[#8a682c]" />
+                <span className="text-xs font-bold tracking-wider text-slate-900">
+                  结构检视器
+                </span>
+                <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 font-semibold">
+                  {visibleCount}/29
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-[#1b332a] hover:text-white hover:border-[#1b332a] transition-colors cursor-pointer"
+              >
+                <span>收起面板</span>
+                <ChevronRight size={13} />
+              </button>
+            </div>
 
-                {inspectorTab === 'info' ? (
-                  <div className="p-3 overflow-y-auto eng-scroll space-y-2.5">
-                    {selectedSpec ? (
-                      <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-900/10">
-                          <div>
-                            <span className="font-mono-tech text-[10px] font-bold px-1.5 py-0.5 bg-[#1b212a] text-[#f59e0b]">
-                              {selectedSpec.id}
-                            </span>
-                            <div className="text-sm font-bold text-slate-900 mt-1">
-                              {selectedSpec.cnName}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedPart(null)}
-                            className="p-1 text-slate-400 hover:text-slate-900 cursor-pointer"
-                            title="取消选中"
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
+            <div className="flex border-b border-slate-200 bg-slate-100/70 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('info')}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  inspectorTab === 'info'
+                    ? 'bg-white text-slate-900 border-b-2 border-[#8a682c]'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Shield size={12} />
+                <span>重工档案</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('tree')}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  inspectorTab === 'tree'
+                    ? 'bg-white text-slate-900 border-b-2 border-[#8a682c]'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <ListTree size={12} />
+                <span>总成显隐树</span>
+              </button>
+            </div>
 
-                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                          <div className="bg-slate-900/[0.035] p-2 border border-slate-900/8">
-                            <div className="text-slate-500 text-[10px]">
-                              功能分类
-                            </div>
-                            <div className="font-semibold text-slate-900 mt-0.5">
-                              {selectedSpec.category}
-                            </div>
-                          </div>
-                          <div className="bg-slate-900/[0.035] p-2 border border-slate-900/8">
-                            <div className="text-slate-500 text-[10px]">
-                              单件质量
-                            </div>
-                            <div className="font-mono-tech font-bold text-slate-900 mt-0.5">
-                              {selectedSpec.mass}
-                            </div>
-                          </div>
-                          <div className="col-span-2 bg-slate-900/[0.035] p-2 border border-slate-900/8">
-                            <div className="text-slate-500 text-[10px]">
-                              装甲与结构材料
-                            </div>
-                            <div className="font-semibold text-slate-900 mt-0.5">
-                              {selectedSpec.material}
-                            </div>
-                          </div>
-                          <div className="col-span-2 bg-slate-900/[0.035] p-2 border border-slate-900/8 flex items-center justify-between">
-                            <span className="text-slate-500 text-[10px]">
-                              工况遥测
-                            </span>
-                            <span className="font-semibold text-emerald-700">
-                              {selectedSpec.status}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="text-xs leading-5 text-slate-600 bg-white p-2.5 border border-slate-900/10">
-                          {selectedSpec.description}
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => focusPartCamera(selectedSpec.id)}
-                            className="flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold bg-[#1b212a] hover:bg-[#d96b1f] text-white transition-colors cursor-pointer"
-                          >
-                            <Focus size={13} />
-                            <span>飞镜特写</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              togglePartVisibility(selectedSpec.id)
-                            }
-                            className="flex-1 flex items-center justify-center gap-1.5 py-2 text-xs font-bold border border-slate-900/20 text-slate-800 hover:bg-slate-900/5 transition-colors cursor-pointer"
-                          >
-                            {hiddenParts.has(selectedSpec.id) ? (
-                              <>
-                                <Eye size={13} />
-                                <span>恢复显示</span>
-                              </>
-                            ) : (
-                              <>
-                                <EyeOff size={13} />
-                                <span>单独隐藏</span>
-                              </>
-                            )}
-                          </button>
+            {inspectorTab === 'info' ? (
+              <div className="p-3 overflow-y-auto studio-scroll space-y-2.5 flex-1">
+                {selectedSpec ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
+                      <div>
+                        <span className="font-mono-tech text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1b332a] text-[#e0c078]">
+                          {selectedSpec.id}
+                        </span>
+                        <div className="text-sm font-bold text-slate-900 mt-1">
+                          {selectedSpec.cnName}
                         </div>
                       </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] text-slate-500 px-2 py-1.5 bg-slate-900/[0.03] border border-slate-900/8">
-                          点击三维机体任意装甲或液压总成读取档案，或选择六大核心分系统特写：
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPart(null)}
+                        className="p-1 text-slate-400 hover:text-slate-900 cursor-pointer"
+                        title="取消选中"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <div className="bg-slate-50 rounded-lg p-2 border border-slate-200">
+                        <div className="text-slate-400 text-[10px]">
+                          功能分类
                         </div>
-                        {SUBSYSTEM_SHORTCUTS.map((item) => {
-                          const active = activePreset === item.id
-                          return (
-                            <button
-                              type="button"
-                              key={item.id}
-                              onClick={() => {
-                                setCameraGroupTab('closeup')
-                                selectCameraPreset(item.id)
-                              }}
-                              className={`w-full text-left px-2.5 py-2 border transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-[#d96b1f] bg-[#d96b1f]/10'
-                                  : 'border-slate-900/10 bg-white hover:border-slate-900/35'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono-tech text-[10px] font-bold text-slate-400">
-                                    {item.code}
-                                  </span>
-                                  <span className="text-xs font-bold text-slate-900">
-                                    {item.title}
-                                  </span>
-                                </div>
-                                <span className="font-mono-tech text-[10px] font-bold text-[#c25711]">
-                                  {item.metric}
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-slate-500 mt-0.5">
-                                {item.subtitle}
-                              </div>
-                            </button>
-                          )
-                        })}
+                        <div className="font-semibold text-slate-900 mt-0.5">
+                          {selectedSpec.category}
+                        </div>
                       </div>
-                    )}
+                      <div className="bg-slate-50 rounded-lg p-2 border border-slate-200">
+                        <div className="text-slate-400 text-[10px]">
+                          单件质量
+                        </div>
+                        <div className="font-mono-tech font-bold text-slate-900 mt-0.5">
+                          {selectedSpec.mass}
+                        </div>
+                      </div>
+                      <div className="col-span-2 bg-slate-50 rounded-lg p-2 border border-slate-200">
+                        <div className="text-slate-400 text-[10px]">
+                          重工金属工艺
+                        </div>
+                        <div className="font-semibold text-slate-900 mt-0.5">
+                          战舰玄青绿四通道 PBR / 锻造古青铜 / 重油污拉丝枪灰钢
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-xs leading-5 text-slate-600 bg-white rounded-lg p-2.5 border border-slate-200">
+                      {selectedSpec.description}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => focusPartCamera(selectedSpec.id)}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold bg-[#1b332a] hover:bg-[#8a682c] text-white transition-colors cursor-pointer"
+                      >
+                        <Focus size={13} />
+                        <span>飞镜特写</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePartVisibility(selectedSpec.id)}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        {hiddenParts.has(selectedSpec.id) ? (
+                          <>
+                            <Eye size={13} />
+                            <span>恢复显示</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff size={13} />
+                            <span>单独隐藏</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col min-h-0 flex-1">
-                    <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-900/10 text-[11px] bg-slate-50">
-                      <span className="text-slate-500">
-                        6 大总成 · 29 独立命名节点
-                      </span>
-                      {hiddenParts.size > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-slate-500 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                      点选三维机体任意模块查阅档案，或点击下方直达六大武圣核心特写：
+                    </div>
+                    {SUBSYSTEM_SHORTCUTS.map((item) => {
+                      const active = activePreset === item.id
+                      return (
                         <button
                           type="button"
-                          onClick={showAllParts}
-                          className="text-[#c25711] font-bold hover:underline cursor-pointer"
+                          key={item.id}
+                          onClick={() => selectCameraPreset(item.id)}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#8a682c] bg-amber-50/70'
+                              : 'border-slate-200/90 bg-white hover:border-slate-400'
+                          }`}
                         >
-                          全部显示
-                        </button>
-                      )}
-                    </div>
-                    <div className="p-2 overflow-y-auto eng-scroll space-y-1">
-                      {JGR_ASSEMBLY_GROUPS.map((grp) => {
-                        const isOpen = expandedGroups[grp.id]
-                        const hiddenInGroup = grp.parts.filter((pid) =>
-                          hiddenParts.has(pid),
-                        ).length
-                        return (
-                          <div
-                            key={grp.id}
-                            className="border border-slate-900/12 bg-white"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => toggleGroupExpand(grp.id)}
-                              className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-900/[0.04] cursor-pointer"
-                            >
-                              <span className="flex items-center gap-1.5">
-                                {isOpen ? (
-                                  <ChevronDown size={13} />
-                                ) : (
-                                  <ChevronRight size={13} />
-                                )}
-                                <span>{grp.cnName}</span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono-tech text-[10px] font-bold text-slate-400 shrink-0">
+                                {item.code}
                               </span>
-                              <span className="font-mono-tech text-[10px] text-slate-500">
-                                {grp.parts.length - hiddenInGroup}/
-                                {grp.parts.length}
+                              <span className="text-xs font-bold text-slate-900 truncate">
+                                {item.title}
                               </span>
-                            </button>
-
-                            {isOpen && (
-                              <div className="border-t border-slate-900/8 divide-y divide-slate-900/6">
-                                {grp.parts.map((pid) => {
-                                  const pSpec = JGR_PART_CATALOG[pid]
-                                  const isHidden = hiddenParts.has(pid)
-                                  const isSel = selectedPart === pid
-                                  return (
-                                    <div
-                                      key={pid}
-                                      className={`flex items-center justify-between gap-1 px-2.5 py-1 text-[11px] ${
-                                        isSel
-                                          ? 'bg-[#d96b1f]/12 text-[#c25711] font-bold'
-                                          : 'hover:bg-slate-900/[0.03] text-slate-700'
-                                      }`}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSelectedPart(pid)
-                                          focusPartCamera(pid)
-                                        }}
-                                        onMouseEnter={() => setHoveredPart(pid)}
-                                        onMouseLeave={() =>
-                                          setHoveredPart(null)
-                                        }
-                                        className={`flex-1 text-left truncate cursor-pointer ${
-                                          isHidden
-                                            ? 'line-through opacity-40'
-                                            : ''
-                                        }`}
-                                      >
-                                        <span>{pSpec.cnName}</span>
-                                        <span className="font-mono-tech text-[10px] text-slate-400 ml-1.5">
-                                          {pid}
-                                        </span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          togglePartVisibility(pid)
-                                        }
-                                        className={`p-1 transition-colors cursor-pointer ${
-                                          isHidden
-                                            ? 'text-slate-400 hover:text-slate-900'
-                                            : 'text-slate-600 hover:text-[#c25711]'
-                                        }`}
-                                        title={
-                                          isHidden ? '显示该模块' : '隐藏该模块'
-                                        }
-                                      >
-                                        {isHidden ? (
-                                          <EyeOff size={12} />
-                                        ) : (
-                                          <Eye size={12} />
-                                        )}
-                                      </button>
-                                    </div>
-                                  )
-                                })}
-                              </div>
-                            )}
+                            </div>
+                            <span className="font-mono-tech text-[10px] font-bold text-[#8a682c] shrink-0">
+                              {item.metric}
+                            </span>
                           </div>
-                        )
-                      })}
+                          <div className="text-[10.5px] text-slate-500 mt-0.5">
+                            {item.subtitle}
+                          </div>
+                        </button>
+                      )
+                    })}
+
+                    <div className="pt-2 mt-2 border-t border-slate-200">
+                      <div className="text-[10.5px] font-bold text-slate-500 mb-1.5">
+                        全景云台机位
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {CAMERA_PRESETS.filter(
+                          (p) => p.group === 'overview',
+                        ).map((p) => (
+                          <button
+                            type="button"
+                            key={p.id}
+                            onClick={() => selectCameraPreset(p.id)}
+                            className={`py-1 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              activePreset === p.id
+                                ? 'bg-[#1b332a] text-white border-[#1b332a]'
+                                : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            {p.cnLabel}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="flex flex-col min-h-0 flex-1">
+                <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-200 text-[11px] bg-slate-50">
+                  <span className="text-slate-500">6 大总成 · 29 独立刚体</span>
+                  {hiddenParts.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={showAllParts}
+                      className="text-[#8a682c] font-bold hover:underline cursor-pointer"
+                    >
+                      全部显示
+                    </button>
+                  )}
+                </div>
+                <div className="p-2 overflow-y-auto studio-scroll space-y-1 flex-1">
+                  {JGR_ASSEMBLY_GROUPS.map((grp) => {
+                    const isOpen = expandedGroups[grp.id]
+                    const hiddenInGroup = grp.parts.filter((pid) =>
+                      hiddenParts.has(pid),
+                    ).length
+                    return (
+                      <div
+                        key={grp.id}
+                        className="border border-slate-200 rounded-lg bg-white overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupExpand(grp.id)}
+                          className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            {isOpen ? (
+                              <ChevronDown size={13} />
+                            ) : (
+                              <ChevronRight size={13} />
+                            )}
+                            <span>{grp.cnName}</span>
+                          </span>
+                          <span className="font-mono-tech text-[10px] text-slate-400">
+                            {grp.parts.length - hiddenInGroup}/
+                            {grp.parts.length}
+                          </span>
+                        </button>
 
-          {/* ==================== 左下角：固定锚定动作展示演示坞 ==================== */}
-          <div className="fixed bottom-4 left-4 z-30 eng-panel h-8 px-1 flex items-center gap-0.5 pointer-events-auto">
-            <div className="flex items-center gap-1 px-1.5 mr-0.5 border-r border-slate-900/15 text-[11px] font-bold text-slate-700 whitespace-nowrap">
-              <Activity size={12} className="text-[#d96b1f]" />
-              <span>动作</span>
-            </div>
+                        {isOpen && (
+                          <div className="border-t border-slate-100 divide-y divide-slate-100">
+                            {grp.parts.map((pid) => {
+                              const pSpec = JGR_PART_CATALOG[pid]
+                              const isHidden = hiddenParts.has(pid)
+                              const isSel = selectedPart === pid
+                              return (
+                                <div
+                                  key={pid}
+                                  className={`flex items-center justify-between gap-1 px-2.5 py-1 text-[11px] ${
+                                    isSel
+                                      ? 'bg-amber-50 text-[#8a682c] font-bold'
+                                      : 'hover:bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPart(pid)
+                                      focusPartCamera(pid)
+                                    }}
+                                    className={`flex-1 text-left truncate cursor-pointer ${
+                                      isHidden ? 'line-through opacity-40' : ''
+                                    }`}
+                                  >
+                                    <span>{pSpec.cnName}</span>
+                                    <span className="font-mono-tech text-[10px] text-slate-400 ml-1.5">
+                                      {pid}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => togglePartVisibility(pid)}
+                                    className={`p-1 transition-colors cursor-pointer ${
+                                      isHidden
+                                        ? 'text-slate-400 hover:text-slate-900'
+                                        : 'text-slate-500 hover:text-[#8a682c]'
+                                    }`}
+                                    title={isHidden ? '显示该模块' : '隐藏该模块'}
+                                  >
+                                    {isHidden ? (
+                                      <EyeOff size={12} />
+                                    ) : (
+                                      <Eye size={12} />
+                                    )}
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </aside>
+
+          {/* ==================== 底部居中：极简磨砂白胶囊招式与特写控制栏（自适应防截断！） ==================== */}
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 studio-pill rounded-full px-2.5 py-1.5 flex items-center gap-1 whitespace-nowrap max-w-[96vw] pointer-events-auto">
             {ACTION_SHOWCASES.map((act) => {
-              const active = actionMode === act.id
-              const activeClass =
-                act.id === 'plasma_fire'
-                  ? 'eng-seg-btn-cyan'
-                  : act.id === 'blade_slash' || act.id === 'overdrive'
-                    ? 'eng-seg-btn-orange'
-                    : 'eng-seg-btn-dark'
+              const active = !exploded && actionMode === act.id
+              const cls =
+                act.id === 'drag_slash' || act.id === 'cleave'
+                  ? 'pill-btn-red'
+                  : 'pill-btn-jade'
               return (
                 <button
                   type="button"
                   key={act.id}
                   onClick={() => handleSelectAction(act.id)}
                   title={act.description}
-                  className={`eng-seg-btn ${active ? activeClass : ''}`}
+                  className={`pill-btn ${active ? cls : ''}`}
                 >
                   {act.shortLabel}
                 </button>
               )
             })}
-          </div>
 
-          {/* ==================== 右下角：固定锚定云台机位矩阵坞 ==================== */}
-          <div className="fixed bottom-4 right-4 z-30 eng-panel h-8 px-1 flex items-center gap-0.5 pointer-events-auto">
-            <div className="flex items-center gap-0.5 pr-1 mr-0.5 border-r border-slate-900/15">
-              <Camera size={12} className="text-slate-600 mx-1 shrink-0" />
-              <button
-                type="button"
-                onClick={() => setCameraGroupTab('overview')}
-                className={`eng-seg-btn text-[11px] ${
-                  cameraGroupTab === 'overview' ? 'eng-seg-btn-dark' : ''
-                }`}
-              >
-                全景(7)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCameraGroupTab('closeup')}
-                className={`eng-seg-btn text-[11px] ${
-                  cameraGroupTab === 'closeup' ? 'eng-seg-btn-dark' : ''
-                }`}
-              >
-                特写(6)
-              </button>
-            </div>
+            <div className="w-[1px] h-5 bg-slate-300/80 mx-1 shrink-0" />
 
-            {visiblePresets.map((preset) => {
-              const active = activePreset === preset.id
-              return (
-                <button
-                  type="button"
-                  key={preset.id}
-                  onClick={() => selectCameraPreset(preset.id)}
-                  className={`eng-seg-btn ${active ? 'eng-seg-btn-orange' : ''}`}
-                >
-                  {preset.cnLabel}
-                </button>
-              )
-            })}
+            <button
+              type="button"
+              onClick={() => selectCameraPreset('head')}
+              className={`pill-btn ${
+                activePreset === 'head' ? 'pill-btn-bronze' : ''
+              }`}
+            >
+              <Focus size={13} />
+              <span>武圣头盔</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectCameraPreset('core')}
+              className={`pill-btn ${
+                activePreset === 'core' ? 'pill-btn-bronze' : ''
+              }`}
+            >
+              <Focus size={13} />
+              <span>核心特写</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRestoreFull}
+              className="pill-btn"
+              title="重置视角与初始立刀捋须势"
+            >
+              <RotateCcw size={13} />
+              <span>重置视角</span>
+            </button>
           </div>
         </>
       )}

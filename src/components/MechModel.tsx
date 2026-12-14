@@ -1,23 +1,41 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Bvh } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import * as THREE from 'three'
-import { createCompiledJgr001Assemblies } from '../utils/jaegerGeometries'
 import {
+  ARM_SPREAD_RAD,
+  BAGUA_CORE_Y,
+  BAGUA_CORE_Z,
+  CAPE_SEG0_LEN,
+  CAPE_SEG1_LEN,
+  ELBOW_FLEX_RAD,
+  JGR_PIVOTS,
+  createCompiledJgr001Assemblies,
+} from '../utils/jaegerGeometries'
+import {
+  computeUnifiedGuanDaoPose,
+  solveArmShaftIK,
+  type ArmIKResult,
+} from '../utils/guandaoKinematics'
+import {
+  createContactShadowTexture,
   createJaegerMaterials,
   getFeatureEdges,
   hasFeatureEdges,
   setCutawayMode,
   updateGlowVisuals,
 } from '../utils/jaegerMaterials'
+import {
+  MartialArtsSpringRig,
+  computeAdaptiveSkirtAngles,
+} from '../utils/martialArtsRig'
 import { CAMERA_PRESETS, type CameraPresetId } from '../assemblyConfig'
 import {
   ALL_JGR_PART_IDS,
   JGR_PART_CATALOG,
   type ActionShowcaseMode,
   type JgrPartId,
-  type MeleeWeaponMode,
 } from '../data/jgr001Catalog'
 
 export interface BootSceneRef {
@@ -44,9 +62,7 @@ export interface MechModelProps {
   cutaway: boolean
   wireframeMode: boolean
   showcase: boolean
-  weaponMode: MeleeWeaponMode
   actionMode: ActionShowcaseMode
-  hoveredPart: JgrPartId | null
   selectedPart: JgrPartId | null
   hiddenParts: ReadonlySet<JgrPartId>
   onHoverPart: (id: JgrPartId | null) => void
@@ -56,90 +72,63 @@ export interface MechModelProps {
   onFirstFrame: () => void
 }
 
-const FLOOR_Y = -2.42
+const FLOOR_Y = 0.0
 const _camPos = new THREE.Vector3()
 const _camLook = new THREE.Vector3()
+const _shakePrev = new THREE.Vector3()
+const _guanDaoPos = new THREE.Vector3()
+const _guanDaoQuat = new THREE.Quaternion()
+const _fkEulerTmp = new THREE.Euler(0, 0, 0, 'XYZ')
+const _fkQuatTmp = new THREE.Quaternion()
+const _shoulderEulerTmp = new THREE.Euler(0, 0, 0, 'XYZ')
+const _shaftGripWorld = new THREE.Vector3()
+const _shaftGripChest = new THREE.Vector3()
+const _chestInvMat = new THREE.Matrix4()
+const _ikResultTmp: ArmIKResult = {
+  upperQuat: new THREE.Quaternion(),
+  elbowRx: 0,
+  reachableDist: 0,
+}
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {}
 
-// 严格对齐机械转轴的世界坐标枢轴（当关节转角全为 0 时，+P 与 -P 精确抵消，零误差还原 29 部件基准坐标）
-const PIVOTS = {
-  waist: [0, 0.32, 0] as const,
-  head: [0, 1.56, 0] as const,
-  shoulderL: [-1.02, 1.3, 0] as const,
-  shoulderR: [1.02, 1.3, 0] as const,
-  elbowL: [-1.14, 0.54, 0.01] as const,
-  elbowR: [1.14, 0.54, 0.01] as const,
-  hipL: [-0.49, -0.22, 0] as const,
-  hipR: [0.49, -0.22, 0] as const,
-  kneeL: [-0.52, -1.16, 0] as const,
-  kneeR: [0.52, -1.16, 0] as const,
-  ankleL: [-0.56, -2.14, 0] as const,
-  ankleR: [0.56, -2.14, 0] as const,
-}
+// 仅 9 组核心重装甲主壳开启投影（512px PCFShadowMap + 地面接触阴影 = 极速 60+ FPS！）
+const PRIMARY_SHADOW_PARTS = new Set<JgrPartId>([
+  'Torso_Main',
+  'Chest_Armor',
+  'Abdomen',
+  'Shoulder_L',
+  'Shoulder_R',
+  'Thigh_L',
+  'Thigh_R',
+  'Shin_L',
+  'Shin_R',
+])
 
-interface JointPoseTarget {
-  bodyY: number
-  bodyZ: number
-  bodyRx: number
-  waistRx: number
-  waistRy: number
-  waistRz: number
-  headRx: number
-  headRy: number
-  armLRx: number
-  armLRy: number
-  armLRz: number
-  elbowLRx: number
-  armRRx: number
-  armRRy: number
-  armRRz: number
-  elbowRRx: number
-  hipLRx: number
-  hipLRz: number
-  kneeLRx: number
-  ankleLRx: number
-  hipRRx: number
-  hipRRz: number
-  kneeRRx: number
-  ankleRRx: number
-  plasmaChargeL: number
-  plasmaFireL: number
-  plasmaChargeR: number
-  plasmaFireR: number
-  thrustBoost: number
-}
+const BEARD_INDICES = [0, 1, 2, 3, 4] as const
+const BEARD_LENGTH_SCALES = [0.78, 0.92, 1.0, 0.92, 0.78] as const
+const CAPE_INDICES = [0, 1, 2, 3, 4] as const
 
-const ZERO_POSE: JointPoseTarget = {
-  bodyY: 0,
-  bodyZ: 0,
-  bodyRx: 0,
-  waistRx: 0,
-  waistRy: 0,
-  waistRz: 0,
-  headRx: 0,
-  headRy: 0,
-  armLRx: 0,
-  armLRy: 0,
-  armLRz: 0,
-  elbowLRx: 0,
-  armRRx: 0,
-  armRRy: 0,
-  armRRz: 0,
-  elbowRRx: 0,
-  hipLRx: 0,
-  hipLRz: 0,
-  kneeLRx: 0,
-  ankleLRx: 0,
-  hipRRx: 0,
-  hipRRz: 0,
-  kneeRRx: 0,
-  ankleRRx: 0,
-  plasmaChargeL: 0,
-  plasmaFireL: 0,
-  plasmaChargeR: 0,
-  plasmaFireR: 0,
-  thrustBoost: 0,
-}
+const DYNAMIC_MESH_LINKS: { key: string; partId: JgrPartId }[] = [
+  { key: 'turbineBlades', partId: 'Chest_Core' },
+  { key: 'baguaOuterRing', partId: 'Chest_Core' },
+  { key: 'taijiInnerDisc', partId: 'Chest_Core' },
+  { key: 'skirtFront', partId: 'Abdomen' },
+  { key: 'skirtLeft', partId: 'Abdomen' },
+  { key: 'skirtRight', partId: 'Abdomen' },
+  { key: 'skirtRear', partId: 'Abdomen' },
+  { key: 'handL', partId: 'Forearm_L' },
+  { key: 'handR', partId: 'Forearm_R' },
+  { key: 'guanDaoUnified', partId: 'Weapon_R' },
+  ...BEARD_INDICES.flatMap((i) => [
+    { key: `beardU_${i}`, partId: 'Head_Sensors' as JgrPartId },
+    { key: `beardL_${i}`, partId: 'Head_Sensors' as JgrPartId },
+  ]),
+  ...CAPE_INDICES.flatMap((i) => [
+    { key: `cape0_${i}`, partId: 'Back_Frame' as JgrPartId },
+    { key: `cape1_${i}`, partId: 'Back_Frame' as JgrPartId },
+    { key: `cape2_${i}`, partId: 'Back_Frame' as JgrPartId },
+  ]),
+]
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v))
@@ -155,229 +144,115 @@ function smoothHydraulicEaseOut(t: number): number {
   return 1 - inv * inv * inv
 }
 
-function lerpEuler(
-  obj: THREE.Object3D | null,
-  rx: number,
-  ry: number,
-  rz: number,
-  alpha: number,
-) {
-  if (!obj) return
-  obj.rotation.x = THREE.MathUtils.lerp(obj.rotation.x, rx, alpha)
-  obj.rotation.y = THREE.MathUtils.lerp(obj.rotation.y, ry, alpha)
-  obj.rotation.z = THREE.MathUtils.lerp(obj.rotation.z, rz, alpha)
-}
-
-/**
- * 实时计算 6 种动作展示的关节目标角（严格保证落地动作下双足贴地，绝不悬浮/穿地）
- */
-function evaluateActionPose(
-  mode: ActionShowcaseMode,
-  t: number,
-  out: JointPoseTarget,
-) {
-  Object.assign(out, ZERO_POSE)
-  if (mode === 'standby') return
-
-  if (mode === 'combat') {
-    const breath = Math.sin(t * 2.1)
-    const scan = Math.sin(t * 0.95)
-    const crouch = 0.24 + 0.025 * breath
-    out.bodyY = -1.92 * (1 - Math.cos(crouch))
-    out.waistRx = 0.06 + 0.015 * breath
-    out.waistRy = 0.24
-    out.headRx = 0.06
-    out.headRy = -0.22 + scan * 0.16
-    // 左臂前置格挡，右臂蓄力备战
-    out.armLRx = -0.62 + 0.04 * breath
-    out.armLRz = -0.14
-    out.elbowLRx = -0.68
-    out.armRRx = -0.24 - 0.04 * breath
-    out.armRRz = 0.18
-    out.elbowRRx = -0.78
-    // 稳重格斗下盘（脚踝精确补偿，双靴稳踩地面）
-    out.hipLRx = -crouch
-    out.hipLRz = -0.05
-    out.kneeLRx = crouch * 2
-    out.ankleLRx = -crouch
-    out.hipRRx = -crouch
-    out.hipRRz = 0.05
-    out.kneeRRx = crouch * 2
-    out.ankleRRx = -crouch
-    return
+/** 亮灰白工业影棚双层拓扑地面网格 + 精密双环圆环刻度盘 */
+function createPrecisionStudioFloorGeos() {
+  const buildGridLines = (size: number, step: number) => {
+    const pts: number[] = []
+    const half = size / 2
+    for (let v = -half; v <= half + 1e-4; v += step) {
+      pts.push(-half, 0, v, half, 0, v)
+      pts.push(v, 0, -half, v, 0, half)
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
+    return geo
   }
 
-  if (mode === 'plasma_fire') {
-    // 进入即快速抬臂锁定水平瞄准，循环 3.2 秒（蓄能聚变 -> 双炮高能等离子束齐射 + 液压后坐 -> 再蓄能）
-    const aim = smoothstep(0.0, 0.35, t)
-    const cyc = (t % 3.2) / 3.2
-    const chargeR =
-      smoothstep(0.06, 0.36, cyc) * (1 - smoothstep(0.76, 0.9, cyc))
-    const fireR =
-      smoothstep(0.36, 0.42, cyc) * (1 - smoothstep(0.72, 0.8, cyc))
-    const chargeL =
-      smoothstep(0.14, 0.44, cyc) * (1 - smoothstep(0.84, 0.96, cyc))
-    const fireL =
-      smoothstep(0.44, 0.5, cyc) * (1 - smoothstep(0.8, 0.88, cyc))
+  const majorGrid = buildGridLines(64, 2.0)
+  const minorGrid = buildGridLines(36, 0.5)
 
-    const recoilR = fireR * (0.14 + 0.03 * Math.sin(t * 48))
-    const recoilL = fireL * (0.14 + 0.03 * Math.sin(t * 48 + 1.2))
-    const jitterR = chargeR * 0.014 * Math.sin(t * 55)
-    const jitterL = chargeL * 0.014 * Math.sin(t * 52 + 1)
-
-    const crouch = 0.28 * aim + 0.06 * (fireR + fireL)
-    out.bodyY = -1.92 * (1 - Math.cos(crouch))
-    out.bodyZ = -0.06 * (fireR + fireL)
-    out.waistRx = 0.05 * aim - 0.07 * (fireR + fireL)
-    out.waistRy = (-0.2 + 0.14 * fireR - 0.12 * fireL) * aim
-    out.headRx = 0.05 * aim
-    out.headRy = -out.waistRy * 0.85
-
-    // 双臂主/副离子炮平举锁定正前方（-1.33 + 固有 -0.24 = -1.57 精确水平瞄准！）
-    out.armRRx = -1.33 * aim + recoilR + jitterR
-    out.armRRy = -0.05 * aim
-    out.armRRz = 0.1 * aim
-    out.elbowRRx = 0.06 * aim - recoilR * 0.4
-
-    out.armLRx = -1.29 * aim + recoilL + jitterL
-    out.armLRy = 0.06 * aim
-    out.armLRz = -0.12 * aim
-    out.elbowLRx = 0.05 * aim - recoilL * 0.4
-
-    out.hipLRx = -crouch
-    out.hipLRz = -0.06 * aim
-    out.kneeLRx = crouch * 2
-    out.ankleLRx = -crouch
-    out.hipRRx = -crouch
-    out.hipRRz = 0.06 * aim
-    out.kneeRRx = crouch * 2
-    out.ankleRRx = -crouch
-
-    out.plasmaChargeR = Math.max(chargeR, fireR)
-    out.plasmaFireR = fireR
-    out.plasmaChargeL = Math.max(chargeL, fireL)
-    out.plasmaFireL = fireL
-    out.thrustBoost = (fireR + fireL) * 0.42
-    return
+  const dialPts: number[] = []
+  const pushCircle = (r: number, segs: number) => {
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2
+      const a1 = ((i + 1) / segs) * Math.PI * 2
+      dialPts.push(
+        Math.cos(a0) * r,
+        0,
+        Math.sin(a0) * r,
+        Math.cos(a1) * r,
+        0,
+        Math.sin(a1) * r,
+      )
+    }
   }
-
-  if (mode === 'heavy_punch') {
-    // 3.6 秒火箭肘击重拳连击：蓄力拉肩 -> 推进器点火 -> 右重直拳 -> 左上勾拳
-    const cyc = (t % 3.6) / 3.6
-    const rightWind = smoothstep(0.0, 0.18, cyc) * (1 - smoothstep(0.2, 0.32, cyc))
-    const rightStrike =
-      smoothstep(0.2, 0.32, cyc) * (1 - smoothstep(0.42, 0.54, cyc))
-    const leftWind =
-      smoothstep(0.48, 0.64, cyc) * (1 - smoothstep(0.66, 0.78, cyc))
-    const leftStrike =
-      smoothstep(0.66, 0.78, cyc) * (1 - smoothstep(0.88, 0.98, cyc))
-
-    const crouch = 0.28 + 0.06 * (rightWind + leftWind)
-    out.bodyY = -1.92 * (1 - Math.cos(crouch))
-    out.bodyZ = 0.12 * (rightStrike + leftStrike) - 0.06 * (rightWind + leftWind)
-    out.waistRx = 0.08 + 0.1 * (rightStrike + leftStrike)
-    out.waistRy =
-      0.34 * rightWind -
-      0.42 * rightStrike -
-      0.32 * leftWind +
-      0.4 * leftStrike
-    out.headRx = 0.04
-    out.headRy = -out.waistRy * 0.82
-
-    // 右臂：蓄力后拉 -> 直线暴击重拳
-    out.armRRx = -0.35 + 0.55 * rightWind - 1.05 * rightStrike
-    out.armRRz = 0.22 + 0.14 * rightWind - 0.1 * rightStrike
-    out.elbowRRx = -0.82 - 0.32 * rightWind + 0.72 * rightStrike
-
-    // 左臂：护胸 -> 蓄力 -> 爆裂重拳
-    out.armLRx = -0.45 + 0.52 * leftWind - 0.96 * leftStrike
-    out.armLRz = -0.22 - 0.14 * leftWind + 0.1 * leftStrike
-    out.elbowLRx = -0.85 - 0.3 * leftWind + 0.66 * leftStrike
-
-    out.hipLRx = -crouch
-    out.hipLRz = -0.06
-    out.kneeLRx = crouch * 2
-    out.ankleLRx = -crouch
-    out.hipRRx = -crouch
-    out.hipRRz = 0.06
-    out.kneeRRx = crouch * 2
-    out.ankleRRx = -crouch
-    out.thrustBoost = Math.max(rightStrike, leftStrike) * 0.9
-    return
+  pushCircle(4.0, 80)
+  pushCircle(4.75, 80)
+  pushCircle(4.84, 80)
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2
+    const major = i % 6 === 0
+    const r0 = major ? 4.0 : 4.56
+    dialPts.push(
+      Math.cos(a) * r0,
+      0,
+      Math.sin(a) * r0,
+      Math.cos(a) * 4.75,
+      0,
+      Math.sin(a) * 4.75,
+    )
   }
-
-  if (mode === 'blade_slash') {
-    // 3.8 秒高达式热能双刃斩击：双刃交叉护胸 -> 外展横扫双斩 -> 交替斜劈
-    const cyc = (t % 3.8) / 3.8
-    const crossGuard =
-      smoothstep(0.0, 0.22, cyc) * (1 - smoothstep(0.26, 0.38, cyc))
-    const twinSweep =
-      smoothstep(0.26, 0.4, cyc) * (1 - smoothstep(0.56, 0.68, cyc))
-    const diagSlash =
-      smoothstep(0.64, 0.78, cyc) * (1 - smoothstep(0.88, 1.0, cyc))
-
-    const crouch = 0.26 + 0.06 * twinSweep + 0.04 * diagSlash
-    out.bodyY = -1.92 * (1 - Math.cos(crouch))
-    out.bodyZ = 0.08 * twinSweep
-    out.waistRx = 0.1 + 0.08 * twinSweep
-    out.waistRy = -0.34 * diagSlash + 0.12 * Math.sin(t * 2.2) * (1 - diagSlash)
-    out.headRx = 0.08
-    out.headRy = -out.waistRy * 0.78
-
-    // 左刃臂
-    out.armLRx = -0.85 * crossGuard - 0.75 * twinSweep - 0.3 * diagSlash - 0.25
-    out.armLRz = 0.28 * crossGuard - 0.78 * twinSweep - 0.32 * diagSlash - 0.15
-    out.elbowLRx = -0.92 * crossGuard - 0.22 * twinSweep - 0.45
-
-    // 右刃臂
-    out.armRRx = -0.92 * crossGuard - 0.75 * twinSweep - 1.15 * diagSlash - 0.25
-    out.armRRz = -0.28 * crossGuard + 0.78 * twinSweep + 0.42 * diagSlash + 0.15
-    out.elbowRRx = -0.92 * crossGuard - 0.22 * twinSweep - 0.35
-
-    out.hipLRx = -crouch
-    out.hipLRz = -0.07
-    out.kneeLRx = crouch * 2
-    out.ankleLRx = -crouch
-    out.hipRRx = -crouch
-    out.hipRRz = 0.07
-    out.kneeRRx = crouch * 2
-    out.ankleRRx = -crouch
-    out.thrustBoost = (twinSweep + diagSlash) * 0.55
-    return
+  for (const [x0, z0, x1, z1] of [
+    [-5.6, 0, -4.9, 0],
+    [4.9, 0, 5.6, 0],
+    [0, -5.6, 0, -4.9],
+    [0, 4.9, 0, 5.6],
+  ]) {
+    dialPts.push(x0, 0, z0, x1, 0, z1)
   }
+  const dialLinesGeo = new THREE.BufferGeometry()
+  dialLinesGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(dialPts, 3),
+  )
 
-  if (mode === 'overdrive') {
-    // 推进过载悬停：双主推进器满载喷焰，机体腾空并摆出高达 Seed 式滞空突击姿态
-    const hover = Math.sin(t * 2.6)
-    const sway = Math.sin(t * 1.3)
-    out.bodyY = 0.46 + 0.085 * hover
-    out.bodyZ = 0.06 * Math.cos(t * 1.8)
-    out.bodyRx = 0.16 + 0.025 * hover
-    out.waistRx = 0.06
-    out.waistRy = 0.12 * sway
-    out.headRx = -0.18
-    out.headRy = -0.1 * sway
-    // 双臂向后翼展张开
-    out.armLRx = 0.28 + 0.06 * hover
-    out.armLRz = -0.44
-    out.elbowLRx = -0.42
-    out.armRRx = 0.28 + 0.06 * hover
-    out.armRRz = 0.44
-    out.elbowRRx = -0.42
-    // 双腿滞空前后交错弯曲，脚尖自然下垂
-    out.hipLRx = -0.34
-    out.hipLRz = -0.12
-    out.kneeLRx = 0.72
-    out.ankleLRx = 0.34
-    out.hipRRx = 0.14
-    out.hipRRz = 0.12
-    out.kneeRRx = 0.42
-    out.ankleRRx = 0.42
-    out.thrustBoost = 1.0
+  const dotPositions: number[] = []
+  const dotIndices: number[] = []
+  const dotR = 0.062
+  const dotRingR = 4.96
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2
+    const cx = Math.cos(a) * dotRingR
+    const cz = Math.sin(a) * dotRingR
+    const base = i * 4
+    dotPositions.push(
+      cx - dotR,
+      0,
+      cz - dotR,
+      cx + dotR,
+      0,
+      cz - dotR,
+      cx + dotR,
+      0,
+      cz + dotR,
+      cx - dotR,
+      0,
+      cz + dotR,
+    )
+    dotIndices.push(base, base + 2, base + 1, base, base + 3, base + 2)
+  }
+  const dialDotsGeo = new THREE.BufferGeometry()
+  dialDotsGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(dotPositions, 3),
+  )
+  dialDotsGeo.setIndex(dotIndices)
+
+  return {
+    majorGrid,
+    minorGrid,
+    dialLinesGeo,
+    dialDotsGeo,
+    dispose: () => {
+      majorGrid.dispose()
+      minorGrid.dispose()
+      dialLinesGeo.dispose()
+      dialDotsGeo.dispose()
+    },
   }
 }
 
-export function MechModel({
+export const MechModel = memo(function MechModel({
   bootDone,
   bootSceneRef,
   orbitRef,
@@ -388,9 +263,7 @@ export function MechModel({
   cutaway,
   wireframeMode,
   showcase,
-  weaponMode,
   actionMode,
-  hoveredPart,
   selectedPart,
   hiddenParts,
   onHoverPart,
@@ -402,64 +275,41 @@ export function MechModel({
   const { camera, gl, scene } = useThree()
   const prewarmedRef = useRef(false)
   const explodeRef = useRef(0)
-  const bladeMorphRef = useRef(0)
-  const plasmaMorphRef = useRef(0)
   const actionTimeRef = useRef(0)
   const lastActionModeRef = useRef<ActionShowcaseMode>(actionMode)
-  const poseTargetRef = useRef<JointPoseTarget>({ ...ZERO_POSE })
-  const edgeWarmIdxRef = useRef(0)
+  const springRigRef = useRef<MartialArtsSpringRig | null>(null)
+  const hoveredPartRef = useRef<JgrPartId | null>(null)
 
   const assemblies = useMemo(() => createCompiledJgr001Assemblies(), [])
-  const mats = useMemo(() => createJaegerMaterials(), [])
+  const mats = useMemo(
+    () => createJaegerMaterials(gl.capabilities.getMaxAnisotropy()),
+    [gl],
+  )
+  const floorGeos = useMemo(() => createPrecisionStudioFloorGeos(), [])
+  const contactShadowTex = useMemo(() => createContactShadowTexture(), [])
+  const coreHaloGeo = useMemo(() => new THREE.SphereGeometry(0.3, 12, 8), [])
 
-  // 共享能量特效轻量化母模（零纹理、零光照，满帧零开销）
-  const fxGeos = useMemo(() => {
-    const orb = new THREE.SphereGeometry(0.13, 16, 16)
-    const ring = new THREE.TorusGeometry(0.18, 0.018, 8, 28)
-    const beamCore = new THREE.CylinderGeometry(0.068, 0.095, 7.0, 14, 1, true)
-    const beamHalo = new THREE.CylinderGeometry(0.165, 0.23, 7.0, 16, 1, true)
-    const plumeOuter = new THREE.ConeGeometry(0.19, 1.35, 16, 1, true)
-    plumeOuter.translate(0, -0.675, 0)
-    const plumeInner = new THREE.ConeGeometry(0.095, 0.92, 14, 1, true)
-    plumeInner.translate(0, -0.46, 0)
-    return {
-      orb,
-      ring,
-      beamCore,
-      beamHalo,
-      plumeOuter,
-      plumeInner,
-      dispose: () => {
-        orb.dispose()
-        ring.dispose()
-        beamCore.dispose()
-        beamHalo.dispose()
-        plumeOuter.dispose()
-        plumeInner.dispose()
-      },
-    }
-  }, [])
-
-  // 全部需要支持 120FPS 特征棱线的几何列表（供后台逐帧渐进预热）
   const edgeGeoList = useMemo(
     () => [
       ...ALL_JGR_PART_IDS.map((id) => ({
         key: id,
         geo: assemblies.staticParts[id],
       })),
-      { key: 'coreRotor', geo: assemblies.coreRotor },
+      { key: 'turbineBlades', geo: assemblies.turbineBlades },
+      { key: 'baguaOuterRing', geo: assemblies.baguaOuterRing },
+      { key: 'taijiInnerDisc', geo: assemblies.taijiInnerDisc },
+      { key: 'skirtFront', geo: assemblies.skirtFront },
+      { key: 'skirtLeft', geo: assemblies.skirtLeft },
+      { key: 'skirtRight', geo: assemblies.skirtRight },
+      { key: 'skirtRear', geo: assemblies.skirtRear },
       { key: 'handL', geo: assemblies.handL },
       { key: 'handR', geo: assemblies.handR },
-      { key: 'plasmaBarrelL', geo: assemblies.plasmaBarrelL },
-      { key: 'plasmaBarrelR', geo: assemblies.plasmaBarrelR },
-      { key: 'plasmaShroudL', geo: assemblies.plasmaShroudL },
-      { key: 'plasmaShroudR', geo: assemblies.plasmaShroudR },
-      { key: 'weaponClampL', geo: assemblies.weaponClampL },
-      { key: 'weaponClampR', geo: assemblies.weaponClampR },
-      { key: 'weaponHammerL', geo: assemblies.weaponHammerL },
-      { key: 'weaponHammerR', geo: assemblies.weaponHammerR },
-      { key: 'weaponBladeL', geo: assemblies.weaponBladeL },
-      { key: 'weaponBladeR', geo: assemblies.weaponBladeR },
+      { key: 'guanDaoUnified', geo: assemblies.guanDao },
+      ...CAPE_INDICES.flatMap((i) => [
+        { key: `cape0_${i}`, geo: assemblies.capeSeg0Geo },
+        { key: `cape1_${i}`, geo: assemblies.capeSeg1Geo },
+        { key: `cape2_${i}`, geo: assemblies.capeSeg2Geo },
+      ]),
     ],
     [assemblies],
   )
@@ -472,10 +322,12 @@ export function MechModel({
         }
       }
       assemblies.dispose()
-      fxGeos.dispose()
+      floorGeos.dispose()
+      contactShadowTex.dispose()
+      coreHaloGeo.dispose()
       mats.dispose()
     }
-  }, [assemblies, fxGeos, mats, edgeGeoList])
+  }, [assemblies, floorGeos, contactShadowTex, coreHaloGeo, mats, edgeGeoList])
 
   useEffect(() => {
     setCutawayMode(mats, cutaway)
@@ -488,17 +340,37 @@ export function MechModel({
     {},
   )
   const edgeLinesRef = useRef<Record<string, THREE.LineSegments | null>>({})
-  const coreRotorMeshRef = useRef<THREE.Mesh>(null)
-  const forearmDynamicMeshesRef = useRef<{
-    L: THREE.Mesh[]
-    R: THREE.Mesh[]
-  }>({ L: [], R: [] })
-  const weaponDynamicMeshesRef = useRef<{
-    L: THREE.Mesh[]
-    R: THREE.Mesh[]
-  }>({ L: [], R: [] })
+  const dynamicMeshesRef = useRef<Record<string, THREE.Mesh | null>>({})
 
-  // 线框切换时，立即补齐尚未在空闲帧预热的特征棱线（零 material.wireframe 卡顿！）
+  // O(1) 命令式单部件材质更新（鼠标悬停零 React 重渲染！）
+  const applyMaterialForPart = useCallback(
+    (id: JgrPartId) => {
+      const baseArr = wireframeMode ? mats.ghostPaletteArray : mats.paletteArray
+      const hoverArr = wireframeMode
+        ? mats.ghostHoverPaletteArray
+        : mats.hoverPaletteArray
+      const selectArr = wireframeMode
+        ? mats.ghostSelectPaletteArray
+        : mats.selectPaletteArray
+
+      const isSelected = selectedPart === id
+      const isHovered = !isSelected && hoveredPartRef.current === id
+      const targetMat = isSelected ? selectArr : isHovered ? hoverArr : baseArr
+
+      const staticMesh = partMeshesRef.current[id]
+      if (staticMesh) {
+        staticMesh.material = targetMat
+      }
+      for (let i = 0; i < DYNAMIC_MESH_LINKS.length; i++) {
+        const link = DYNAMIC_MESH_LINKS[i]
+        if (link.partId !== id) continue
+        const m = dynamicMeshesRef.current[link.key]
+        if (m) m.material = targetMat
+      }
+    },
+    [mats, selectedPart, wireframeMode],
+  )
+
   useEffect(() => {
     if (!wireframeMode) return
     for (const item of edgeGeoList) {
@@ -509,104 +381,127 @@ export function MechModel({
     }
   }, [wireframeMode, edgeGeoList])
 
-  // O(1) 单模块材质切换（同时覆盖实体 PBR 模式与 120FPS 蓝图幽灵线框模式！）
   useEffect(() => {
-    const baseArr = wireframeMode ? mats.ghostPaletteArray : mats.paletteArray
-    const hoverArr = wireframeMode
-      ? mats.ghostHoverPaletteArray
-      : mats.hoverPaletteArray
-    const selectArr = wireframeMode
-      ? mats.ghostSelectPaletteArray
-      : mats.selectPaletteArray
-
     for (const id of ALL_JGR_PART_IDS) {
-      const mesh = partMeshesRef.current[id]
-      if (!mesh) continue
-      const isSelected = selectedPart === id
-      const isHovered = !isSelected && hoveredPart === id
-      const targetPalette = isSelected
-        ? selectArr
-        : isHovered
-          ? hoverArr
-          : baseArr
-
-      mesh.material = targetPalette
-
-      if (id === 'Chest_Core' && coreRotorMeshRef.current) {
-        coreRotorMeshRef.current.material = targetPalette
-      } else if (id === 'Forearm_L') {
-        for (const m of forearmDynamicMeshesRef.current.L) {
-          if (m) m.material = targetPalette
-        }
-      } else if (id === 'Forearm_R') {
-        for (const m of forearmDynamicMeshesRef.current.R) {
-          if (m) m.material = targetPalette
-        }
-      } else if (id === 'Weapon_L') {
-        for (const m of weaponDynamicMeshesRef.current.L) {
-          if (m) m.material = targetPalette
-        }
-      } else if (id === 'Weapon_R') {
-        for (const m of weaponDynamicMeshesRef.current.R) {
-          if (m) m.material = targetPalette
-        }
-      }
+      applyMaterialForPart(id)
     }
-  }, [hoveredPart, selectedPart, wireframeMode, mats])
+  }, [applyMaterialForPart])
+
+  const setHoveredImperative = useCallback(
+    (nextId: JgrPartId | null) => {
+      const prevId = hoveredPartRef.current
+      if (prevId === nextId) return
+      hoveredPartRef.current = nextId
+      if (prevId) applyMaterialForPart(prevId)
+      if (nextId) applyMaterialForPart(nextId)
+      document.body.style.cursor = bootDone && nextId ? 'pointer' : 'auto'
+      onHoverPart(nextId)
+    },
+    [applyMaterialForPart, bootDone, onHoverPart],
+  )
 
   useEffect(() => {
-    document.body.style.cursor = bootDone && hoveredPart ? 'pointer' : 'auto'
+    if (!bootDone) {
+      hoveredPartRef.current = null
+      document.body.style.cursor = 'auto'
+    }
     return () => {
       document.body.style.cursor = 'auto'
     }
-  }, [bootDone, hoveredPart])
+  }, [bootDone])
 
-  const fpsAccumRef = useRef({ frames: 0, elapsed: 0 })
+  // 帧率遥测 + 智能 60FPS 自适应 DPR 稳帧控制器（彻底根治高分屏/核显掉至 10 帧！）
+  const fpsAccumRef = useRef({
+    frames: 0,
+    elapsed: 0,
+    govElapsed: 0,
+    govFrames: 0,
+    lowStreak: 0,
+    currentDpr: Math.min(
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+      1.35,
+    ),
+  })
 
+  // 相机预设补间状态（任何用户鼠标拖拽/滚轮操作立即中断，且硬上限 1.35 秒自动释放，彻底根治视角转不动！）
   const camPresetGoalRef = useRef<{
     active: boolean
+    elapsed: number
     pos: THREE.Vector3
     target: THREE.Vector3
   }>({
     active: false,
-    pos: new THREE.Vector3(0, -0.04, 9.6),
-    target: new THREE.Vector3(0, -0.08, 0),
+    elapsed: 0,
+    pos: new THREE.Vector3(-14.8, 7.0, 20.6),
+    target: new THREE.Vector3(0.4, 5.6, 0),
   })
+
+  // 监听 OrbitControls 'start' + Canvas pointerdown / wheel：用户一旦交互立刻无条件释放相机补间！
+  useEffect(() => {
+    const cancelTween = () => {
+      camPresetGoalRef.current.active = false
+    }
+    const dom = gl.domElement
+    dom.addEventListener('pointerdown', cancelTween, { passive: true })
+    dom.addEventListener('wheel', cancelTween, { passive: true })
+    const controls = orbitRef.current
+    if (controls) {
+      controls.addEventListener('start', cancelTween)
+    }
+    return () => {
+      dom.removeEventListener('pointerdown', cancelTween)
+      dom.removeEventListener('wheel', cancelTween)
+      if (controls) {
+        controls.removeEventListener('start', cancelTween)
+      }
+    }
+  }, [gl, orbitRef, bootDone])
 
   useEffect(() => {
     if (!activePreset) {
       camPresetGoalRef.current.active = false
       return
     }
-    const found = CAMERA_PRESETS.find((p) => p.id === activePreset)
-    if (!found) return
-    camPresetGoalRef.current = {
-      active: true,
-      pos: new THREE.Vector3(...found.position),
-      target: new THREE.Vector3(...found.target),
-    }
+    const preset = CAMERA_PRESETS.find((c) => c.id === activePreset)
+    if (!preset) return
+    camPresetGoalRef.current.pos.set(...preset.position)
+    camPresetGoalRef.current.target.set(...preset.target)
+    camPresetGoalRef.current.elapsed = 0
+    camPresetGoalRef.current.active = true
   }, [activePreset, presetTrigger])
 
   useEffect(() => {
     if (!customCameraTarget) return
-    camPresetGoalRef.current = {
-      active: true,
-      pos: new THREE.Vector3(...customCameraTarget.position),
-      target: new THREE.Vector3(...customCameraTarget.target),
-    }
+    camPresetGoalRef.current.pos.set(...customCameraTarget.position)
+    camPresetGoalRef.current.target.set(...customCameraTarget.target)
+    camPresetGoalRef.current.elapsed = 0
+    camPresetGoalRef.current.active = true
   }, [customCameraTarget])
 
-  // 根与层级关节枢轴 Refs
+  // 层级骨骼节点 Ref
   const rootRef = useRef<THREE.Group>(null)
-  const bodyMotionRef = useRef<THREE.Group>(null)
-  const waistJointRef = useRef<THREE.Group>(null)
+  const pelvisJointRef = useRef<THREE.Group>(null)
+  const spineJointRef = useRef<THREE.Group>(null)
+  const chestJointRef = useRef<THREE.Group>(null)
+  const chestInnerSpaceRef = useRef<THREE.Group>(null)
   const headJointRef = useRef<THREE.Group>(null)
+
+  // 五绺机械长髯（5 束 × 2 节前弧垂落铰链）
+  const beardUpperRefs = useRef<(THREE.Group | null)[]>([])
+  const beardLowerRefs = useRef<(THREE.Group | null)[]>([])
+
+  // 背后 5 片三段及踝重装分段式机械披风（5 片 × 3 节铰链）
+  const capeSeg0Refs = useRef<(THREE.Group | null)[]>([])
+  const capeSeg1Refs = useRef<(THREE.Group | null)[]>([])
+  const capeSeg2Refs = useRef<(THREE.Group | null)[]>([])
+
   const shoulderArmorLRef = useRef<THREE.Group>(null)
   const shoulderArmorRRef = useRef<THREE.Group>(null)
   const armLJointRef = useRef<THREE.Group>(null)
   const armRJointRef = useRef<THREE.Group>(null)
   const elbowLJointRef = useRef<THREE.Group>(null)
   const elbowRJointRef = useRef<THREE.Group>(null)
+
   const hipLJointRef = useRef<THREE.Group>(null)
   const hipRJointRef = useRef<THREE.Group>(null)
   const kneeLJointRef = useRef<THREE.Group>(null)
@@ -614,63 +509,55 @@ export function MechModel({
   const ankleLJointRef = useRef<THREE.Group>(null)
   const ankleRJointRef = useRef<THREE.Group>(null)
 
-  // 动态武器与能量特效 Refs
-  const turbineRotorGroupRef = useRef<THREE.Group>(null)
-  const handGroupLRef = useRef<THREE.Group>(null)
-  const handGroupRRef = useRef<THREE.Group>(null)
-  const plasmaBarrelGroupLRef = useRef<THREE.Group>(null)
-  const plasmaBarrelGroupRRef = useRef<THREE.Group>(null)
-  const plasmaShroudGroupLRef = useRef<THREE.Group>(null)
-  const plasmaShroudGroupRRef = useRef<THREE.Group>(null)
-  const plasmaFxGroupLRef = useRef<THREE.Group>(null)
-  const plasmaFxGroupRRef = useRef<THREE.Group>(null)
-  const plasmaOrbLRef = useRef<THREE.Mesh>(null)
-  const plasmaOrbRRef = useRef<THREE.Mesh>(null)
-  const plasmaRingLRef = useRef<THREE.Mesh>(null)
-  const plasmaRingRRef = useRef<THREE.Mesh>(null)
-  const plasmaBeamLRef = useRef<THREE.Group>(null)
-  const plasmaBeamRRef = useRef<THREE.Group>(null)
-  const thrusterPlumeLRef = useRef<THREE.Group>(null)
-  const thrusterPlumeRRef = useRef<THREE.Group>(null)
+  const skirtFrontRef = useRef<THREE.Group>(null)
+  const skirtLeftRef = useRef<THREE.Group>(null)
+  const skirtRightRef = useRef<THREE.Group>(null)
+  const skirtRearRef = useRef<THREE.Group>(null)
 
-  const bladeSlideLRef = useRef<THREE.Group>(null)
-  const bladeSlideRRef = useRef<THREE.Group>(null)
-  const hammerSlideLRef = useRef<THREE.Group>(null)
-  const hammerSlideRRef = useRef<THREE.Group>(null)
-  const lockClampLRef = useRef<THREE.Group>(null)
-  const lockClampRRef = useRef<THREE.Group>(null)
+  // 胸口深嵌精密机械八卦核能涡轮炉动态 Ref
+  const turbineBladesRef = useRef<THREE.Group>(null)
+  const baguaOuterRingRef = useRef<THREE.Group>(null)
+  const taijiInnerDiscRef = useRef<THREE.Group>(null)
+  const coreHaloShellRef = useRef<THREE.Mesh>(null)
+  const reactorGlowSpriteRef = useRef<THREE.Sprite>(null)
 
-  const gridRef = useRef<THREE.GridHelper>(null)
-  const padRingMatRef = useRef<THREE.MeshBasicMaterial>(null)
+  // 统一无缝 13.2m 青龙偃月重工热能大刀
+  const guanDaoUnifiedRef = useRef<THREE.Group>(null)
+  const guanDaoTrailGroupRef = useRef<THREE.Group>(null)
+  const shockwaveMeshRef = useRef<THREE.Mesh>(null)
+  const contactShadowRef = useRef<THREE.Mesh>(null)
+  const keyLightRef = useRef<THREE.DirectionalLight>(null)
   const scanPlaneRef = useRef<THREE.Group>(null)
   const scanRingMatRef = useRef<THREE.MeshBasicMaterial>(null)
 
-  useEffect(() => {
-    if (gridRef.current) {
-      const mat = gridRef.current.material as THREE.LineBasicMaterial
-      mat.transparent = true
-      mat.depthWrite = false
-      mat.opacity = 0.28
-    }
-  }, [])
+  const handlePartOver = useCallback(
+    (id: JgrPartId, e: ThreeEvent<PointerEvent>) => {
+      if (!bootDone) return
+      e.stopPropagation()
+      setHoveredImperative(id)
+    },
+    [bootDone, setHoveredImperative],
+  )
 
-  const bindInteraction = (id: JgrPartId) =>
-    bootDone
-      ? {
-          onPointerOver: (e: ThreeEvent<PointerEvent>) => {
-            e.stopPropagation()
-            onHoverPart(id)
-          },
-          onPointerOut: (e: ThreeEvent<PointerEvent>) => {
-            e.stopPropagation()
-            onHoverPart(null)
-          },
-          onClick: (e: ThreeEvent<MouseEvent>) => {
-            e.stopPropagation()
-            onSelectPart(id)
-          },
-        }
-      : undefined
+  const handlePartOut = useCallback(
+    (id: JgrPartId, e: ThreeEvent<PointerEvent>) => {
+      if (!bootDone) return
+      e.stopPropagation()
+      if (hoveredPartRef.current === id) {
+        setHoveredImperative(null)
+      }
+    },
+    [bootDone, setHoveredImperative],
+  )
+
+  const handlePartClick = useCallback(
+    (id: JgrPartId, e: ThreeEvent<MouseEvent>) => {
+      if (!bootDone) return
+      e.stopPropagation()
+      onSelectPart(id)
+    },
+    [bootDone, onSelectPart],
+  )
 
   useFrame((state, delta) => {
     if (!prewarmedRef.current) {
@@ -679,22 +566,22 @@ export function MechModel({
       onFirstFrame()
     }
 
-    // 0. 后台渐进预热特征棱线缓存（每帧最多 2 个部件，彻底消灭首次点击拓扑线框卡顿）
-    if (edgeWarmIdxRef.current < edgeGeoList.length) {
-      for (let k = 0; k < 2 && edgeWarmIdxRef.current < edgeGeoList.length; k++) {
-        const item = edgeGeoList[edgeWarmIdxRef.current++]
-        const line = edgeLinesRef.current[item.key]
-        const edges = getFeatureEdges(item.geo)
-        if (line && line.geometry !== edges) {
-          line.geometry = edges
-        }
-      }
+    if (!springRigRef.current) {
+      springRigRef.current = new MartialArtsSpringRig()
     }
 
-    // 1. 帧率与单帧耗时更新（零 React setState）
+    if (_shakePrev.lengthSq() > 0) {
+      camera.position.sub(_shakePrev)
+      _shakePrev.set(0, 0, 0)
+    }
+
+    // 1. 实时帧率遥测 + 智能 60FPS 自适应 DPR 守护（纯 DOM Ref，零 React setState！）
     const fps = fpsAccumRef.current
     fps.frames += 1
     fps.elapsed += delta
+    fps.govFrames += 1
+    fps.govElapsed += delta
+
     if (fps.elapsed >= 0.4) {
       const currentFps = Math.round(fps.frames / fps.elapsed)
       const msPerFrame = ((fps.elapsed / fps.frames) * 1000).toFixed(1)
@@ -704,44 +591,90 @@ export function MechModel({
       if (frameTimeElementRef?.current) {
         frameTimeElementRef.current.textContent = `${msPerFrame} ms`
       }
+      // 暴露只读诊断遥测供性能自检使用
+      ;(window as unknown as Record<string, unknown>).__GY_TELEMETRY = {
+        fps: currentFps,
+        ms: Number(msPerFrame),
+        calls: gl.info.render.calls,
+        triangles: gl.info.render.triangles,
+        dpr: Number(gl.getPixelRatio().toFixed(2)),
+        actionMode,
+        bootDone,
+        camTweenActive: camPresetGoalRef.current.active,
+        camPos: [
+          Number(camera.position.x.toFixed(2)),
+          Number(camera.position.y.toFixed(2)),
+          Number(camera.position.z.toFixed(2)),
+        ],
+      }
       fps.frames = 0
       fps.elapsed = 0
+    }
+
+    // 智能 60FPS 自适应分辨率与阴影守护：高分屏/核显/软渲染若持续低于 50 FPS，先降 DPR 至 0.85；若仍低于 38 FPS 则自动切换至接触阴影以稳保 60 帧！
+    if (fps.govElapsed >= 1.2) {
+      const avgFps = fps.govFrames / fps.govElapsed
+      if (avgFps < 50) {
+        fps.lowStreak += 1
+        if (fps.currentDpr > 0.85) {
+          fps.currentDpr = Math.max(
+            0.85,
+            Number((fps.currentDpr - 0.15).toFixed(2)),
+          )
+          gl.setPixelRatio(fps.currentDpr)
+          fps.lowStreak = 0
+        } else if (
+          avgFps < 38 &&
+          fps.lowStreak >= 2 &&
+          keyLightRef.current?.castShadow
+        ) {
+          keyLightRef.current.castShadow = false
+          fps.lowStreak = 0
+        }
+      } else {
+        fps.lowStreak = 0
+      }
+      fps.govFrames = 0
+      fps.govElapsed = 0
     }
 
     const dt = Math.min(delta, 0.05)
     const t = state.clock.elapsedTime
     const { progress: p, active: isBooting } = bootSceneRef.current
 
-    // 2. 启动正面沉稳机位 / 主控台平滑运镜
+    // 2. 启动机位与云台平滑运镜（绝不与用户拖拽争抢控制权！）
     if (isBooting) {
       const k = smoothstep(0.0, 1.0, p)
       _camPos.set(
-        0,
-        THREE.MathUtils.lerp(-0.22, -0.04, k),
-        THREE.MathUtils.lerp(9.1, 9.6, k),
+        0.3,
+        THREE.MathUtils.lerp(5.2, 6.0, k),
+        THREE.MathUtils.lerp(24.0, 25.2, k),
       )
-      _camLook.set(0, THREE.MathUtils.lerp(-0.24, -0.08, k), 0)
-      camera.position.lerp(_camPos, dt * 4.0)
+      _camLook.set(0.3, THREE.MathUtils.lerp(5.2, 5.8, k), 0)
+      camera.position.lerp(_camPos, 1 - Math.exp(-4.5 * dt))
       camera.lookAt(_camLook)
     } else if (camPresetGoalRef.current.active && orbitRef.current) {
-      camera.position.lerp(camPresetGoalRef.current.pos, dt * 6.0)
-      orbitRef.current.target.lerp(camPresetGoalRef.current.target, dt * 6.0)
+      camPresetGoalRef.current.elapsed += dt
+      const camAlpha = 1 - Math.exp(-8.5 * dt)
+      camera.position.lerp(camPresetGoalRef.current.pos, camAlpha)
+      orbitRef.current.target.lerp(camPresetGoalRef.current.target, camAlpha)
       orbitRef.current.update()
       if (
-        camera.position.distanceTo(camPresetGoalRef.current.pos) < 0.025 &&
-        orbitRef.current.target.distanceTo(camPresetGoalRef.current.target) <
-          0.025
+        camPresetGoalRef.current.elapsed >= 1.35 ||
+        (camera.position.distanceTo(camPresetGoalRef.current.pos) < 0.06 &&
+          orbitRef.current.target.distanceTo(camPresetGoalRef.current.target) <
+            0.06)
       ) {
         camPresetGoalRef.current.active = false
       }
     }
 
-    // 3. 29 独立部件拼装 + 爆炸拆解 + 独立显隐
+    // 3. 29 独立部件 28 秒开机吊装拼装 + 爆炸拆解 + 独立显隐
     const targetExplode = !isBooting && exploded ? 1 : 0
     explodeRef.current = THREE.MathUtils.lerp(
       explodeRef.current,
       targetExplode,
-      dt * 6.0,
+      1 - Math.exp(-7.0 * dt),
     )
     const exp = explodeRef.current
 
@@ -774,303 +707,391 @@ export function MechModel({
       )
     }
 
-    // 4. 关节层级动作展示动画（启动或爆炸拆解时自动归零）
+    // 4. 关圣帝君临界阻尼弹簧 + 大开大合零穿模武术动力链
     if (lastActionModeRef.current !== actionMode) {
       lastActionModeRef.current = actionMode
       actionTimeRef.current = 0
     }
     const effectiveAction: ActionShowcaseMode =
-      isBooting || exploded ? 'standby' : actionMode
-    if (effectiveAction !== 'standby') {
+      isBooting || exploded ? 'inspect' : actionMode
+    if (effectiveAction !== 'inspect' && effectiveAction !== 'stance') {
       actionTimeRef.current += dt
     }
-    const pose = poseTargetRef.current
-    evaluateActionPose(effectiveAction, actionTimeRef.current, pose)
 
-    const jointAlpha = Math.min(1, dt * 8.5)
-    if (bodyMotionRef.current) {
-      bodyMotionRef.current.position.y = THREE.MathUtils.lerp(
-        bodyMotionRef.current.position.y,
-        pose.bodyY,
-        jointAlpha,
+    const rig = springRigRef.current
+    rig.step(effectiveAction, actionTimeRef.current, t, dt)
+    const pose = rig.pose
+    const sec = rig.secondary
+
+    if (pelvisJointRef.current) {
+      pelvisJointRef.current.position.set(
+        pose.pelvisX,
+        pose.pelvisY,
+        pose.pelvisZ,
       )
-      bodyMotionRef.current.position.z = THREE.MathUtils.lerp(
-        bodyMotionRef.current.position.z,
-        pose.bodyZ,
-        jointAlpha,
-      )
-      bodyMotionRef.current.rotation.x = THREE.MathUtils.lerp(
-        bodyMotionRef.current.rotation.x,
-        pose.bodyRx,
-        jointAlpha,
+      pelvisJointRef.current.rotation.set(
+        pose.pelvisRx,
+        pose.pelvisRy,
+        pose.pelvisRz,
       )
     }
-    lerpEuler(
-      waistJointRef.current,
-      pose.waistRx,
-      pose.waistRy,
-      pose.waistRz,
-      jointAlpha,
-    )
-    lerpEuler(headJointRef.current, pose.headRx, pose.headRy, 0, jointAlpha)
-    // 重型肩甲仅随上臂做约 48% 随动抬升，既气势十足又绝不穿透胸甲
-    lerpEuler(
-      shoulderArmorLRef.current,
-      pose.armLRx * 0.45,
-      pose.armLRy * 0.4,
-      pose.armLRz * 0.55,
-      jointAlpha,
-    )
-    lerpEuler(
-      shoulderArmorRRef.current,
-      pose.armRRx * 0.45,
-      pose.armRRy * 0.4,
-      pose.armRRz * 0.55,
-      jointAlpha,
-    )
-    lerpEuler(
-      armLJointRef.current,
-      pose.armLRx,
-      pose.armLRy,
-      pose.armLRz,
-      jointAlpha,
-    )
-    lerpEuler(
-      armRJointRef.current,
-      pose.armRRx,
-      pose.armRRy,
-      pose.armRRz,
-      jointAlpha,
-    )
-    lerpEuler(elbowLJointRef.current, pose.elbowLRx, 0, 0, jointAlpha)
-    lerpEuler(elbowRJointRef.current, pose.elbowRRx, 0, 0, jointAlpha)
-    lerpEuler(
-      hipLJointRef.current,
-      pose.hipLRx,
-      0,
-      pose.hipLRz,
-      jointAlpha,
-    )
-    lerpEuler(
-      hipRJointRef.current,
-      pose.hipRRx,
-      0,
-      pose.hipRRz,
-      jointAlpha,
-    )
-    lerpEuler(kneeLJointRef.current, pose.kneeLRx, 0, 0, jointAlpha)
-    lerpEuler(kneeRJointRef.current, pose.kneeRRx, 0, 0, jointAlpha)
-    lerpEuler(ankleLJointRef.current, pose.ankleLRx, 0, 0, jointAlpha)
-    lerpEuler(ankleRJointRef.current, pose.ankleRRx, 0, 0, jointAlpha)
-
-    // 5. 三模双臂武器切换：冲击拳 / 伸缩热能刃 / 环太平洋 I-19 变形离子炮
-    const targetBlade = weaponMode === 'blade' ? 1 : 0
-    const targetPlasma = weaponMode === 'plasma' ? 1 : 0
-    bladeMorphRef.current = THREE.MathUtils.lerp(
-      bladeMorphRef.current,
-      targetBlade,
-      dt * 7.5,
-    )
-    plasmaMorphRef.current = THREE.MathUtils.lerp(
-      plasmaMorphRef.current,
-      targetPlasma,
-      dt * 6.8,
-    )
-    const bm = bladeMorphRef.current
-    const pm = plasmaMorphRef.current
-
-    // 5A. 外侧滑轨武器仓（冲击锤 vs 热能双刃）
-    const showBlades = bm > 0.02
-    const bladeSlide = THREE.MathUtils.lerp(0.08, -0.52, bm)
-    if (bladeSlideLRef.current) {
-      bladeSlideLRef.current.visible = showBlades
-      bladeSlideLRef.current.position.y = bladeSlide
+    if (spineJointRef.current) {
+      spineJointRef.current.rotation.set(
+        pose.spineRx,
+        pose.spineRy,
+        pose.spineRz,
+      )
     }
-    if (bladeSlideRRef.current) {
-      bladeSlideRRef.current.visible = showBlades
-      bladeSlideRRef.current.position.y = bladeSlide
-    }
-    const retractHammer = Math.max(bm, pm)
-    const hammerSlide = THREE.MathUtils.lerp(-0.2, 0.08, retractHammer)
-    if (hammerSlideLRef.current) hammerSlideLRef.current.position.y = hammerSlide
-    if (hammerSlideRRef.current) hammerSlideRRef.current.position.y = hammerSlide
-    const clampSpread = 0.024 * retractHammer
-    if (lockClampLRef.current) lockClampLRef.current.position.x = -clampSpread
-    if (lockClampRRef.current) lockClampRRef.current.position.x = clampSpread
-
-    // 5B. 腕部变形机械手 ↔ 环太平洋 I-19 等离子炮
-    const showHands = pm < 0.72
-    const handRetractY = THREE.MathUtils.lerp(0, 0.3, pm)
-    const handScale = THREE.MathUtils.lerp(1, 0.62, pm)
-    for (const hGrp of [handGroupLRef.current, handGroupRRef.current]) {
-      if (!hGrp) continue
-      hGrp.visible = showHands
-      hGrp.position.y = handRetractY
-      hGrp.scale.setScalar(handScale)
+    if (chestJointRef.current) {
+      chestJointRef.current.rotation.set(
+        pose.chestRx,
+        pose.chestRy,
+        pose.chestRz,
+      )
     }
 
-    const showPlasma = pm > 0.03
-    const barrelSlideY = THREE.MathUtils.lerp(0.44, -0.02, pm)
-    const shroudSlideY = THREE.MathUtils.lerp(0.36, -0.02, pm)
-    const shroudFlare = THREE.MathUtils.lerp(0.76, 1.04, pm)
-    for (const [bGrp, sGrp, fireRecoil] of [
-      [
-        plasmaBarrelGroupLRef.current,
-        plasmaShroudGroupLRef.current,
-        pose.plasmaFireL,
-      ],
-      [
-        plasmaBarrelGroupRRef.current,
-        plasmaShroudGroupRRef.current,
-        pose.plasmaFireR,
-      ],
-    ] as const) {
-      if (bGrp) {
-        bGrp.visible = showPlasma
-        bGrp.position.y = barrelSlideY + fireRecoil * 0.09
-      }
-      if (sGrp) {
-        sGrp.visible = showPlasma
-        sGrp.position.y = shroudSlideY + fireRecoil * 0.04
-        sGrp.scale.set(shroudFlare, 1, shroudFlare)
-      }
+    const bodyYaw = pose.pelvisRy + pose.spineRy + pose.chestRy
+    const compHeadYaw = Math.max(
+      -0.62,
+      Math.min(0.62, -bodyYaw * 0.72 + pose.headRyOffset),
+    )
+    if (headJointRef.current) {
+      headJointRef.current.rotation.set(pose.headRx, compHeadYaw, 0)
     }
 
-    // 5C. 离子炮蓄能能量球与等离子光束特效
-    const updatePlasmaFx = (
-      fxGrp: THREE.Group | null,
-      orb: THREE.Mesh | null,
-      ring: THREE.Mesh | null,
-      beam: THREE.Group | null,
-      charge: number,
-      fire: number,
-    ) => {
-      const armedIdle =
-        !isBooting && weaponMode === 'plasma' && pm > 0.8 ? 0.32 : 0
-      const level = Math.max(armedIdle, charge)
-      const active = showPlasma && level > 0.04
-      if (!fxGrp) return
-      fxGrp.visible = active
-      if (!active) return
-
-      const flicker = 0.92 + 0.08 * Math.sin(t * 36)
-      if (orb) {
-        const s = (0.35 + level * 0.95 + fire * 0.4) * flicker
-        orb.scale.setScalar(s)
+    // 4A. 五绺机械长髯 2 节前弧物理摆动（含转头抬升防穿胸补偿，100% 悬于胸甲前方！）
+    const beardYawLift = -Math.abs(compHeadYaw) * 0.32
+    for (let i = 0; i < 5; i++) {
+      const fanOffset = (i - 2) * 0.055
+      const phase = Math.sin(t * 2.1 + i * 0.7) * 0.02
+      const uG = beardUpperRefs.current[i]
+      const lG = beardLowerRefs.current[i]
+      if (uG) {
+        uG.rotation.set(
+          Math.min(-0.02, sec.beardPitch * 0.55 + beardYawLift + phase),
+          0,
+          fanOffset + sec.beardSway * 0.45,
+        )
       }
-      if (ring) {
-        ring.visible = charge > 0.1 || fire > 0.05
-        const rs = 0.65 + (charge * 0.7 + fire * 0.6) * (0.85 + 0.15 * Math.sin(t * 28))
-        ring.scale.setScalar(rs)
-        ring.rotation.z = t * 5.2
-      }
-      if (beam) {
-        beam.visible = fire > 0.04
-        if (beam.visible) {
-          const beamW = (0.45 + fire * 0.95) * (0.88 + 0.12 * Math.sin(t * 60))
-          beam.scale.set(beamW, 0.35 + fire * 0.65, beamW)
-        }
-      }
-    }
-
-    updatePlasmaFx(
-      plasmaFxGroupLRef.current,
-      plasmaOrbLRef.current,
-      plasmaRingLRef.current,
-      plasmaBeamLRef.current,
-      pose.plasmaChargeL,
-      pose.plasmaFireL,
-    )
-    updatePlasmaFx(
-      plasmaFxGroupRRef.current,
-      plasmaOrbRRef.current,
-      plasmaRingRRef.current,
-      plasmaBeamRRef.current,
-      pose.plasmaChargeR,
-      pose.plasmaFireR,
-    )
-
-    const peakPlasmaCharge = Math.max(pose.plasmaChargeL, pose.plasmaChargeR)
-    const peakPlasmaFire = Math.max(pose.plasmaFireL, pose.plasmaFireR)
-
-    // 5D. 背部双推进器过载喷焰
-    const showPlumes = !isBooting && pose.thrustBoost > 0.05
-    const plumeFlicker = 0.72 + 0.16 * Math.sin(t * 42)
-    for (const plume of [thrusterPlumeLRef.current, thrusterPlumeRRef.current]) {
-      if (!plume) continue
-      plume.visible = showPlumes
-      if (showPlumes) {
-        const lenScale =
-          (0.45 + pose.thrustBoost * 0.95) * (0.9 + 0.12 * Math.sin(t * 50))
-        plume.scale.set(
-          0.7 + pose.thrustBoost * 0.45,
-          lenScale,
-          0.7 + pose.thrustBoost * 0.45,
+      if (lG) {
+        lG.rotation.set(
+          sec.beardPitch * 0.45 + phase * 1.2,
+          0,
+          sec.beardSway * 0.55,
         )
       }
     }
 
-    // 6. 炉芯涡轮、光学面罩、等离子线圈与能量尾焰驱动
-    const pCoreIgnite = isBooting ? smoothstep(0.56, 0.65, p) : 1
-    if (turbineRotorGroupRef.current) {
-      const spinSpeed =
-        0.35 +
-        pCoreIgnite * (4.8 + pose.thrustBoost * 4.5 + peakPlasmaCharge * 3.5)
-      turbineRotorGroupRef.current.rotation.z -= dt * spinSpeed
+    // 4B. 背后 5 片三段及踝重装「机械披风 / 战袍」波浪惯性摆动（上窄下宽梯形展开 + 自动防穿地防穿腿！）
+    for (let i = 0; i < 5; i++) {
+      const sideFactor = (i - 2) / 2
+      const wave = Math.sin(t * 1.75 + i * 0.65) * 0.024
+      const s0 = capeSeg0Refs.current[i]
+      const s1 = capeSeg1Refs.current[i]
+      const s2 = capeSeg2Refs.current[i]
+      if (s0) {
+        s0.rotation.set(
+          sec.capeSeg0Pitch + wave * 0.5,
+          sideFactor * 0.06,
+          sideFactor * (0.085 + sec.capeFlare * 0.28) + sec.capeSideSway * 0.38,
+        )
+      }
+      if (s1) {
+        s1.rotation.set(
+          sec.capeSeg1Pitch + wave * 0.9,
+          0,
+          sec.capeSideSway * 0.45,
+        )
+      }
+      if (s2) {
+        s2.rotation.set(
+          sec.capeSeg2Pitch + wave * 1.2,
+          0,
+          sec.capeSideSway * 0.52,
+        )
+      }
     }
-    const pulse =
-      p >= 0.9 || !isBooting ? 0.92 + 0.08 * Math.sin(t * 2.8) : 1
+
+    // 4C. 应用下肢与战裙骨架
+    if (hipLJointRef.current) {
+      hipLJointRef.current.rotation.set(pose.hipLRx, 0, pose.hipLRz)
+    }
+    if (hipRJointRef.current) {
+      hipRJointRef.current.rotation.set(pose.hipRRx, 0, pose.hipRRz)
+    }
+    if (kneeLJointRef.current) {
+      kneeLJointRef.current.rotation.set(pose.kneeLRx, 0, 0)
+    }
+    if (kneeRJointRef.current) {
+      kneeRJointRef.current.rotation.set(pose.kneeRRx, 0, 0)
+    }
+    if (ankleLJointRef.current) {
+      ankleLJointRef.current.rotation.set(pose.ankleLRx, 0, 0)
+    }
+    if (ankleRJointRef.current) {
+      ankleRJointRef.current.rotation.set(pose.ankleRRx, 0, 0)
+    }
+
+    const sk = computeAdaptiveSkirtAngles(pose, sec)
+    if (skirtFrontRef.current) skirtFrontRef.current.rotation.set(sk.frontRx, 0, 0)
+    if (skirtLeftRef.current)
+      skirtLeftRef.current.rotation.set(sk.leftRx, 0, sk.leftRz)
+    if (skirtRightRef.current)
+      skirtRightRef.current.rotation.set(sk.rightRx, 0, sk.rightRz)
+    if (skirtRearRef.current) skirtRearRef.current.rotation.set(sk.rearRx, 0, 0)
+
+    // 5. 唯一统一 13.20m 青龙偃月重工热能大刀无缝位姿解算（武器优先：活态拄地 ↔ 实战双持丝滑融合，零瞬移零倒刃！）
+    const weaponHidden = !isBooting && hiddenParts.has('Weapon_R')
+    const bootWeaponProg = isBooting
+      ? clamp01((p - 0.74) / (0.86 - 0.74))
+      : 1
+    const weaponVisible = !weaponHidden && bootWeaponProg > 0.01
+    const isCombatSwing =
+      !isBooting &&
+      !exploded &&
+      (effectiveAction === 'drag_slash' || effectiveAction === 'cleave')
+
+    if (
+      guanDaoUnifiedRef.current &&
+      rootRef.current &&
+      chestInnerSpaceRef.current
+    ) {
+      guanDaoUnifiedRef.current.visible = weaponVisible
+      if (weaponVisible) {
+        chestInnerSpaceRef.current.updateWorldMatrix(true, false)
+        computeUnifiedGuanDaoPose(
+          {
+            mode: effectiveAction,
+            isBooting,
+            bootWeaponProg,
+            explodeFactor: exp,
+            weaponAttach: isBooting || exploded ? 0 : pose.weaponAttach,
+            weaponX: pose.weaponX,
+            weaponY: pose.weaponY,
+            weaponZ: pose.weaponZ,
+            weaponPitch: pose.weaponPitch,
+            weaponYaw: pose.weaponYaw,
+            weaponRoll: pose.weaponRoll,
+            stancePoise: pose.stancePoise,
+            rootMatrixWorld: rootRef.current.matrixWorld,
+            chestInnerMatrixWorld: chestInnerSpaceRef.current.matrixWorld,
+          },
+          _guanDaoPos,
+          _guanDaoQuat,
+        )
+        guanDaoUnifiedRef.current.position.copy(_guanDaoPos)
+        guanDaoUnifiedRef.current.quaternion.copy(_guanDaoQuat)
+        guanDaoUnifiedRef.current.updateWorldMatrix(true, false)
+      }
+    }
+
+    // 5B. 双臂通用 FK + 二连杆解析 IK 精准锁合刀柄前后把位（沉肩坠肘、双手合劲，彻底告别手臂僵硬张开！）
+    const applyArmWithIK = (
+      side: -1 | 1,
+      armJoint: THREE.Group | null,
+      elbowJoint: THREE.Group | null,
+      shoulderArmor: THREE.Group | null,
+      fkRx: number,
+      fkRy: number,
+      fkRz: number,
+      fkElbowRx: number,
+      ikWeightRaw: number,
+      gripY: number,
+    ) => {
+      if (!armJoint || !elbowJoint) return
+      _fkEulerTmp.set(fkRx, fkRy, fkRz, 'XYZ')
+      _fkQuatTmp.setFromEuler(_fkEulerTmp)
+      let solvedElbow = fkElbowRx
+
+      const ikW =
+        !isBooting && !exploded && weaponVisible ? clamp01(ikWeightRaw) : 0
+
+      if (
+        ikW > 0.002 &&
+        chestInnerSpaceRef.current &&
+        guanDaoUnifiedRef.current
+      ) {
+        _shaftGripWorld
+          .set(0, gripY, 0)
+          .applyMatrix4(guanDaoUnifiedRef.current.matrixWorld)
+        _chestInvMat.copy(chestInnerSpaceRef.current.matrixWorld).invert()
+        _shaftGripChest.copy(_shaftGripWorld).applyMatrix4(_chestInvMat)
+
+        if (solveArmShaftIK(side, _shaftGripChest, _ikResultTmp)) {
+          const s = ikW * ikW * (3 - 2 * ikW)
+          armJoint.quaternion.copy(_fkQuatTmp).slerp(_ikResultTmp.upperQuat, s)
+          solvedElbow = THREE.MathUtils.lerp(
+            fkElbowRx,
+            _ikResultTmp.elbowRx,
+            s,
+          )
+        } else {
+          armJoint.quaternion.copy(_fkQuatTmp)
+        }
+      } else {
+        armJoint.quaternion.copy(_fkQuatTmp)
+      }
+
+      elbowJoint.rotation.set(solvedElbow, 0, 0)
+      if (shoulderArmor) {
+        _shoulderEulerTmp.setFromQuaternion(armJoint.quaternion, 'XYZ')
+        shoulderArmor.rotation.set(
+          _shoulderEulerTmp.x * 0.28,
+          _shoulderEulerTmp.y * 0.2,
+          _shoulderEulerTmp.z * 0.3,
+        )
+      }
+    }
+
+    applyArmWithIK(
+      -1,
+      armLJointRef.current,
+      elbowLJointRef.current,
+      shoulderArmorLRef.current,
+      pose.armLRx,
+      pose.armLRy,
+      pose.armLRz,
+      pose.elbowLRx,
+      pose.leftHandOnShaft,
+      pose.leftGripY,
+    )
+    applyArmWithIK(
+      1,
+      armRJointRef.current,
+      elbowRJointRef.current,
+      shoulderArmorRRef.current,
+      pose.armRRx,
+      pose.armRRy,
+      pose.armRRz,
+      pose.elbowRRx,
+      pose.rightHandOnShaft,
+      pose.rightGripY,
+    )
+
+    // 6. 大开大合巨型热能刀光 + 力劈华山砸地扩散尘浪冲击环
+    if (guanDaoTrailGroupRef.current) {
+      const showTrail =
+        !isBooting && !wireframeMode && isCombatSwing && pose.slashTrail > 0.04
+      guanDaoTrailGroupRef.current.visible = showTrail
+      if (showTrail) {
+        guanDaoTrailGroupRef.current.rotation.set(
+          0,
+          pose.slashTrailVertical > 0.5 ? 0 : Math.PI / 2,
+          0,
+        )
+        const sc = 0.9 + pose.slashTrail * 0.24
+        guanDaoTrailGroupRef.current.scale.set(sc, sc, sc)
+      }
+    }
+
+    let shockOpacity = 0
+    if (shockwaveMeshRef.current) {
+      const sw = rig.shockwaveProgress
+      const showSw = !isBooting && !wireframeMode && sw > 0.005 && sw < 0.99
+      shockwaveMeshRef.current.visible = showSw
+      if (showSw) {
+        const s = 0.45 + sw * 2.35
+        shockwaveMeshRef.current.scale.set(s, 1, s)
+        shockwaveMeshRef.current.position.set(0.6, FLOOR_Y + 0.04, 5.2)
+        shockOpacity = Math.sin(sw * Math.PI) * (1 - sw * 0.35)
+      }
+    }
+
+    // 7. 胸口深嵌「八卦太极核能涡轮炉」动态运转
+    const pCoreIgnite = isBooting ? smoothstep(0.56, 0.65, p) : 1
     const sensorGlow = isBooting ? smoothstep(0.92, 0.975, p) : 1
+    const flashBoost = isBooting ? 0 : pose.impactFlash
+
+    if (turbineBladesRef.current) {
+      turbineBladesRef.current.rotation.z +=
+        dt * (4.5 + flashBoost * 6.5) * pCoreIgnite
+    }
+    if (baguaOuterRingRef.current) {
+      baguaOuterRingRef.current.rotation.z -=
+        dt * (1.2 + flashBoost * 2.6) * pCoreIgnite
+    }
+    if (taijiInnerDiscRef.current) {
+      taijiInnerDiscRef.current.rotation.z +=
+        dt * (2.1 + flashBoost * 3.8) * pCoreIgnite
+    }
+
+    const pulse = 0.93 + 0.07 * Math.sin(t * 2.8)
+    if (coreHaloShellRef.current) {
+      coreHaloShellRef.current.visible = !wireframeMode && pCoreIgnite > 0.02
+      const hs = (1.0 + flashBoost * 0.3) * pulse
+      coreHaloShellRef.current.scale.set(hs, hs, hs)
+    }
+    if (reactorGlowSpriteRef.current) {
+      reactorGlowSpriteRef.current.visible =
+        !wireframeMode && pCoreIgnite > 0.02
+      const rs = (1.15 + flashBoost * 0.55) * pulse
+      reactorGlowSpriteRef.current.scale.set(rs, rs, 1)
+    }
+
     updateGlowVisuals(
       mats,
       pCoreIgnite,
       pulse,
       sensorGlow,
-      bm,
-      pm,
-      peakPlasmaCharge,
-      peakPlasmaFire,
-      isBooting ? 0 : pose.thrustBoost,
-      plumeFlicker,
+      isCombatSwing ? 1.0 : 0.55,
+      flashBoost,
+      isBooting ? 0 : pose.slashTrail,
+      shockOpacity,
     )
 
-    // 7. 地面锚环与终场激光校准扫检
-    if (padRingMatRef.current) {
-      padRingMatRef.current.opacity = isBooting
-        ? 0.22 + smoothstep(0.02, 0.14, p) * 0.56
-        : 0.76
+    // 8. 地面接触阴影 + 启动扫检环
+    if (contactShadowRef.current) {
+      const lift = Math.max(0, pose.pelvisY)
+      const s = Math.max(0.75, 1.0 - lift * 0.16)
+      contactShadowRef.current.scale.set(s, s, 1)
+      contactShadowRef.current.position.set(
+        pose.pelvisX * 0.6,
+        FLOOR_Y + 0.002,
+        pose.pelvisZ * 0.6,
+      )
     }
+
     const scanSweep = smoothstep(0.955, 0.996, p)
     const showScan = isBooting && p >= 0.955 && p <= 0.997
     if (scanPlaneRef.current) {
       scanPlaneRef.current.visible = showScan
       if (showScan) {
         scanPlaneRef.current.position.y = THREE.MathUtils.lerp(
-          2.35,
-          -2.38,
+          11.2,
+          0.08,
           scanSweep,
         )
       }
     }
     if (scanRingMatRef.current) {
-      scanRingMatRef.current.opacity = Math.sin(scanSweep * Math.PI) * 0.8
+      scanRingMatRef.current.opacity = Math.sin(scanSweep * Math.PI) * 0.85
     }
 
-    // 8. 自动巡检 360° 旋转
+    // 9. 力劈华山砸地轻微镜头震动
+    if (!isBooting && pose.cameraShake > 0.015) {
+      const amp = pose.cameraShake * 0.32
+      _shakePrev.set(
+        Math.sin(t * 78) * amp,
+        Math.cos(t * 92) * amp * 1.15,
+        Math.sin(t * 64) * amp * 0.3,
+      )
+      camera.position.add(_shakePrev)
+    }
+
+    // 10. 自动巡检旋转
     if (rootRef.current) {
       if (!isBooting && showcase) {
-        rootRef.current.rotation.y += dt * 0.32
+        rootRef.current.rotation.y += dt * 0.3
       } else {
         rootRef.current.rotation.y = THREE.MathUtils.lerp(
           rootRef.current.rotation.y,
           0,
-          dt * 4.5,
+          1 - Math.exp(-5.0 * dt),
         )
       }
     }
   })
 
-  // 渲染单个独立部件节点（带 120FPS 特征棱线叠加层）
   const renderPartNode = (
     id: JgrPartId,
     extraChildren?: React.ReactNode,
@@ -1088,284 +1109,146 @@ export function MechModel({
         }}
         geometry={assemblies.staticParts[id]}
         material={mats.paletteArray}
+        castShadow={PRIMARY_SHADOW_PARTS.has(id)}
+        receiveShadow={false}
         frustumCulled={false}
-        {...bindInteraction(id)}
+        onPointerOver={bootDone ? (e) => handlePartOver(id, e) : undefined}
+        onPointerOut={bootDone ? (e) => handlePartOut(id, e) : undefined}
+        onClick={bootDone ? (e) => handlePartClick(id, e) : undefined}
       />
-      <lineSegments
-        ref={(node) => {
-          edgeLinesRef.current[id] = node
-        }}
-        material={mats.edgeLineMaterial}
-        visible={wireframeMode}
-        frustumCulled={false}
-        raycast={NOOP_RAYCAST}
-      />
+      {wireframeMode && (
+        <lineSegments
+          ref={(node) => {
+            edgeLinesRef.current[id] = node
+          }}
+          material={mats.edgeLineMaterial}
+          frustumCulled={false}
+          raycast={NOOP_RAYCAST}
+        />
+      )}
       {extraChildren}
     </group>
   )
 
-  const renderForearmDynamic = (side: -1 | 1) => {
-    const isL = side === -1
-    const partId: JgrPartId = isL ? 'Forearm_L' : 'Forearm_R'
-    const slotKey = isL ? 'L' : 'R'
-    const handGeo = isL ? assemblies.handL : assemblies.handR
-    const barrelGeo = isL ? assemblies.plasmaBarrelL : assemblies.plasmaBarrelR
-    const shroudGeo = isL ? assemblies.plasmaShroudL : assemblies.plasmaShroudR
-    const handKey = isL ? 'handL' : 'handR'
-    const barrelKey = isL ? 'plasmaBarrelL' : 'plasmaBarrelR'
-    const shroudKey = isL ? 'plasmaShroudL' : 'plasmaShroudR'
-
-    return (
-      <group
-        position={[side * 1.19, -0.22, 0.19]}
-        rotation={[-0.24, 0, side * -0.04]}
-      >
-        {/* 可收缩高达精密重拳 */}
-        <group ref={isL ? handGroupLRef : handGroupRRef}>
-          <mesh
-            ref={(m) => {
-              if (m) forearmDynamicMeshesRef.current[slotKey][0] = m
-            }}
-            geometry={handGeo}
-            material={mats.paletteArray}
-            frustumCulled={false}
-            {...bindInteraction(partId)}
-          />
-          <lineSegments
-            ref={(node) => {
-              edgeLinesRef.current[handKey] = node
-            }}
-            material={mats.edgeLineMaterial}
-            visible={wireframeMode}
-            frustumCulled={false}
-            raycast={NOOP_RAYCAST}
-          />
-        </group>
-
-        {/* 环太平洋 I-19 变形等离子粒子炮核心炮管 */}
-        <group
-          ref={isL ? plasmaBarrelGroupLRef : plasmaBarrelGroupRRef}
-          visible={false}
-        >
-          <mesh
-            ref={(m) => {
-              if (m) forearmDynamicMeshesRef.current[slotKey][1] = m
-            }}
-            geometry={barrelGeo}
-            material={mats.paletteArray}
-            frustumCulled={false}
-            {...bindInteraction(partId)}
-          />
-          <lineSegments
-            ref={(node) => {
-              edgeLinesRef.current[barrelKey] = node
-            }}
-            material={mats.edgeLineMaterial}
-            visible={wireframeMode}
-            frustumCulled={false}
-            raycast={NOOP_RAYCAST}
-          />
-
-          {/* 离子炮炮口蓄能聚变球 + 能量激波环 + 等离子光束 */}
-          <group
-            ref={isL ? plasmaFxGroupLRef : plasmaFxGroupRRef}
-            position={[0, -0.58, 0]}
-            visible={false}
-          >
-            <mesh
-              ref={isL ? plasmaOrbLRef : plasmaOrbRRef}
-              geometry={fxGeos.orb}
-              material={mats.plasmaFxCore}
-              raycast={NOOP_RAYCAST}
-            />
-            <mesh
-              ref={isL ? plasmaRingLRef : plasmaRingRRef}
-              geometry={fxGeos.ring}
-              material={mats.plasmaFxHalo}
-              rotation={[Math.PI / 2, 0, 0]}
-              raycast={NOOP_RAYCAST}
-            />
-            <group
-              ref={isL ? plasmaBeamLRef : plasmaBeamRRef}
-              visible={false}
-            >
-              <mesh
-                position={[0, -3.5, 0]}
-                geometry={fxGeos.beamCore}
-                material={mats.plasmaFxCore}
-                raycast={NOOP_RAYCAST}
-              />
-              <mesh
-                position={[0, -3.5, 0]}
-                geometry={fxGeos.beamHalo}
-                material={mats.plasmaFxHalo}
-                raycast={NOOP_RAYCAST}
-              />
-            </group>
-          </group>
-        </group>
-
-        {/* 四瓣分裂重甲散热护罩 */}
-        <group
-          ref={isL ? plasmaShroudGroupLRef : plasmaShroudGroupRRef}
-          visible={false}
-        >
-          <mesh
-            ref={(m) => {
-              if (m) forearmDynamicMeshesRef.current[slotKey][2] = m
-            }}
-            geometry={shroudGeo}
-            material={mats.paletteArray}
-            frustumCulled={false}
-            {...bindInteraction(partId)}
-          />
-          <lineSegments
-            ref={(node) => {
-              edgeLinesRef.current[shroudKey] = node
-            }}
-            material={mats.edgeLineMaterial}
-            visible={wireframeMode}
-            frustumCulled={false}
-            raycast={NOOP_RAYCAST}
-          />
-        </group>
-      </group>
-    )
-  }
-
-  const renderWeaponDynamic = (side: -1 | 1) => {
-    const isL = side === -1
-    const partId: JgrPartId = isL ? 'Weapon_L' : 'Weapon_R'
-    const slotKey = isL ? 'L' : 'R'
-    return (
-      <group position={[side * 1.45, 0.12, 0.1]} rotation={[-0.24, 0, 0]}>
-        <group ref={isL ? lockClampLRef : lockClampRRef}>
-          <mesh
-            ref={(m) => {
-              if (m) weaponDynamicMeshesRef.current[slotKey][0] = m
-            }}
-            geometry={isL ? assemblies.weaponClampL : assemblies.weaponClampR}
-            material={mats.paletteArray}
-            frustumCulled={false}
-            {...bindInteraction(partId)}
-          />
-          <lineSegments
-            ref={(node) => {
-              edgeLinesRef.current[isL ? 'weaponClampL' : 'weaponClampR'] = node
-            }}
-            material={mats.edgeLineMaterial}
-            visible={wireframeMode}
-            frustumCulled={false}
-            raycast={NOOP_RAYCAST}
-          />
-        </group>
-        <group ref={isL ? hammerSlideLRef : hammerSlideRRef} position={[0, -0.2, 0]}>
-          <mesh
-            ref={(m) => {
-              if (m) weaponDynamicMeshesRef.current[slotKey][1] = m
-            }}
-            geometry={isL ? assemblies.weaponHammerL : assemblies.weaponHammerR}
-            material={mats.paletteArray}
-            frustumCulled={false}
-            {...bindInteraction(partId)}
-          />
-          <lineSegments
-            ref={(node) => {
-              edgeLinesRef.current[isL ? 'weaponHammerL' : 'weaponHammerR'] =
-                node
-            }}
-            material={mats.edgeLineMaterial}
-            visible={wireframeMode}
-            frustumCulled={false}
-            raycast={NOOP_RAYCAST}
-          />
-        </group>
-        <group
-          ref={isL ? bladeSlideLRef : bladeSlideRRef}
-          position={[0, 0.08, 0]}
-          visible={false}
-        >
-          <mesh
-            ref={(m) => {
-              if (m) weaponDynamicMeshesRef.current[slotKey][2] = m
-            }}
-            geometry={isL ? assemblies.weaponBladeL : assemblies.weaponBladeR}
-            material={mats.paletteArray}
-            frustumCulled={false}
-            {...bindInteraction(partId)}
-          />
-          <lineSegments
-            ref={(node) => {
-              edgeLinesRef.current[isL ? 'weaponBladeL' : 'weaponBladeR'] = node
-            }}
-            material={mats.edgeLineMaterial}
-            visible={wireframeMode}
-            frustumCulled={false}
-            raycast={NOOP_RAYCAST}
-          />
-        </group>
-      </group>
-    )
-  }
-
   return (
     <group>
-      {/* 均衡高反差工业摄影棚灯光组（配合 THREE.Scene.environment PMREM 天幕反射，呈现清晰深枪灰金属层次） */}
-      <ambientLight intensity={0.42} color="#f8fafc" />
+      {/* 高对比工业影棚精简双主光 + 半球补光 + 512px 紧凑阴影（GPU 提速 40% 且立体反差更锐利！） */}
       <hemisphereLight
-        color="#ffffff"
-        groundColor="#64748b"
-        intensity={0.85}
+        color="#f6faff"
+        groundColor="#adb9c7"
+        intensity={0.55}
       />
       <directionalLight
-        position={[-6.0, 10.0, 8.0]}
-        intensity={2.75}
-        color="#fffbf5"
+        ref={keyLightRef}
+        position={[-10, 21, 15]}
+        intensity={2.85}
+        color="#fff6e8"
+        castShadow
+        shadow-mapSize-width={512}
+        shadow-mapSize-height={512}
+        shadow-camera-near={6}
+        shadow-camera-far={44}
+        shadow-camera-left={-8.5}
+        shadow-camera-right={8.5}
+        shadow-camera-top={13}
+        shadow-camera-bottom={-3}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.03}
       />
       <directionalLight
-        position={[6.5, 4.0, 7.5]}
-        intensity={1.45}
-        color="#e2ecfa"
-      />
-      <directionalLight
-        position={[5.0, 6.5, -7.5]}
-        intensity={2.0}
-        color="#cbe1ff"
+        position={[14, 14, -14]}
+        intensity={2.35}
+        color="#cfe4ff"
       />
 
-      {/* 地面工程基准双环与全透明精密网格（360° 底部仰视零黑板遮挡） */}
-      <mesh position={[0, FLOOR_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[1.86, 1.91, 64]} />
+      {/* ==================== 亮灰白影棚双层工业网格 + 精密圆环刻度盘 + 紧凑阴影与接触阴影 ==================== */}
+      <mesh
+        position={[0, FLOOR_Y - 0.002, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        receiveShadow
+        raycast={NOOP_RAYCAST}
+      >
+        <planeGeometry args={[18, 18]} />
+        <shadowMaterial transparent opacity={0.2} depthWrite={false} />
+      </mesh>
+      <mesh
+        ref={contactShadowRef}
+        position={[0, FLOOR_Y + 0.002, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        raycast={NOOP_RAYCAST}
+      >
+        <planeGeometry args={[9.2, 9.2]} />
         <meshBasicMaterial
-          ref={padRingMatRef}
-          color="#d96b1f"
+          map={contactShadowTex}
           transparent
-          opacity={0.76}
-          side={THREE.DoubleSide}
+          depthWrite={false}
+          side={THREE.FrontSide}
         />
       </mesh>
-      <mesh position={[0, FLOOR_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[2.26, 2.28, 64]} />
-        <meshBasicMaterial
+      <lineSegments
+        geometry={floorGeos.minorGrid}
+        position={[0, FLOOR_Y + 0.003, 0]}
+        raycast={NOOP_RAYCAST}
+      >
+        <lineBasicMaterial
+          color="#cbd5e1"
+          transparent
+          opacity={0.24}
+          depthWrite={false}
+        />
+      </lineSegments>
+      <lineSegments
+        geometry={floorGeos.majorGrid}
+        position={[0, FLOOR_Y + 0.005, 0]}
+        raycast={NOOP_RAYCAST}
+      >
+        <lineBasicMaterial
           color="#94a3b8"
           transparent
-          opacity={0.45}
+          opacity={0.35}
+          depthWrite={false}
+        />
+      </lineSegments>
+      <lineSegments
+        geometry={floorGeos.dialLinesGeo}
+        position={[0, FLOOR_Y + 0.008, 0]}
+        raycast={NOOP_RAYCAST}
+      >
+        <lineBasicMaterial
+          color="#475569"
+          transparent
+          opacity={0.55}
+          depthWrite={false}
+        />
+      </lineSegments>
+      <mesh
+        geometry={floorGeos.dialDotsGeo}
+        position={[0, FLOOR_Y + 0.01, 0]}
+        raycast={NOOP_RAYCAST}
+      >
+        <meshBasicMaterial
+          color="#8a682c"
           side={THREE.DoubleSide}
+          depthWrite={false}
         />
       </mesh>
-      <gridHelper
-        ref={gridRef}
-        args={[22, 44, '#94a3b8', '#cbd5e1']}
-        position={[0, FLOOR_Y - 0.004, 0]}
+
+      {/* 力劈华山砸地扩散地面尘浪光环 */}
+      <mesh
+        ref={shockwaveMeshRef}
+        geometry={assemblies.shockwaveRingGeo}
+        material={mats.shockwaveMat}
+        visible={false}
+        raycast={NOOP_RAYCAST}
       />
 
-      {/* 全机激光校准环 */}
-      <group ref={scanPlaneRef} position={[0, 2.35, 0]} visible={false}>
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[1.65, 1.88, 64]} />
+      {/* 启动整备激光校准扫检环 */}
+      <group ref={scanPlaneRef} position={[0, 11.2, 0]} visible={false}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={NOOP_RAYCAST}>
+          <ringGeometry args={[3.9, 4.35, 48]} />
           <meshBasicMaterial
             ref={scanRingMatRef}
-            color="#d96b1f"
+            color="#8a682c"
             transparent
             opacity={0}
             side={THREE.DoubleSide}
@@ -1373,196 +1256,651 @@ export function MechModel({
         </mesh>
       </group>
 
-      {/* BVH 空间加速 + 精确枢轴层级骨架（所有 29 部件保留独立命名与零误差基准坐标） */}
+      {/* ==================== 关圣帝君 × 《环太平洋》BVH 空间加速武术骨骼树 ==================== */}
       <Bvh firstHitOnly enabled={bootDone}>
-        <group ref={rootRef} name="JGR-001">
-          <group ref={bodyMotionRef}>
-            {/* 骨盆与腰腹核心 */}
-            {renderPartNode('Abdomen')}
+        <group ref={rootRef} name="GY-001">
+          {/* 唯一统一无缝 13.2m 青龙偃月重工热能大刀（活态拄地 ↔ 实战双持丝滑融合！） */}
+          <group
+            ref={guanDaoUnifiedRef}
+            position={[3.62, 3.6, 0.72]}
+            visible={false}
+          >
+            <mesh
+              ref={(m) => {
+                dynamicMeshesRef.current.guanDaoUnified = m
+              }}
+              geometry={assemblies.guanDao}
+              material={mats.paletteArray}
+              frustumCulled={false}
+              onPointerOver={
+                bootDone ? (e) => handlePartOver('Weapon_R', e) : undefined
+              }
+              onPointerOut={
+                bootDone ? (e) => handlePartOut('Weapon_R', e) : undefined
+              }
+              onClick={
+                bootDone ? (e) => handlePartClick('Weapon_R', e) : undefined
+              }
+            />
+            {!wireframeMode && (
+              <mesh
+                geometry={assemblies.guanDaoBladeHaloGeo}
+                material={mats.bladeHaloMat}
+                raycast={NOOP_RAYCAST}
+              />
+            )}
+            {wireframeMode && (
+              <lineSegments
+                ref={(n) => {
+                  edgeLinesRef.current.guanDaoUnified = n
+                }}
+                material={mats.edgeLineMaterial}
+                frustumCulled={false}
+                raycast={NOOP_RAYCAST}
+              />
+            )}
+            <group ref={guanDaoTrailGroupRef} visible={false}>
+              <mesh
+                geometry={assemblies.guanDaoSlashTrail}
+                material={mats.slashTrailMat}
+                raycast={NOOP_RAYCAST}
+              />
+            </group>
+          </group>
 
-            {/* 上半身腰部枢轴 */}
-            <group position={PIVOTS.waist}>
-              <group ref={waistJointRef}>
-                <group
-                  position={[
-                    -PIVOTS.waist[0],
-                    -PIVOTS.waist[1],
-                    -PIVOTS.waist[2],
-                  ]}
-                >
-                  {renderPartNode('Torso_Main')}
-                  {renderPartNode('Chest_Armor')}
-                  {renderPartNode(
-                    'Chest_Core',
-                    <group
-                      ref={turbineRotorGroupRef}
-                      position={[0, 1.04, 0.455]}
-                    >
-                      <mesh
-                        ref={coreRotorMeshRef}
-                        geometry={assemblies.coreRotor}
-                        material={mats.paletteArray}
-                        frustumCulled={false}
-                        {...bindInteraction('Chest_Core')}
-                      />
-                      <lineSegments
-                        ref={(node) => {
-                          edgeLinesRef.current.coreRotor = node
-                        }}
-                        material={mats.edgeLineMaterial}
-                        visible={wireframeMode}
-                        frustumCulled={false}
-                        raycast={NOOP_RAYCAST}
-                      />
-                    </group>,
-                  )}
-                  {renderPartNode('Back_Frame')}
-                  {renderPartNode('Cooling_System')}
-                  {renderPartNode(
-                    'Thruster_L',
-                    <group
-                      ref={thrusterPlumeLRef}
-                      position={[-0.46, 0.62, -0.95]}
-                      rotation={[Math.PI / 2 - 0.52, 0, 0]}
-                      visible={false}
-                    >
-                      <mesh
-                        geometry={fxGeos.plumeOuter}
-                        material={mats.thrusterPlume}
-                        raycast={NOOP_RAYCAST}
-                      />
-                      <mesh
-                        geometry={fxGeos.plumeInner}
-                        material={mats.thrusterPlumeCore}
-                        raycast={NOOP_RAYCAST}
-                      />
-                    </group>,
-                  )}
-                  {renderPartNode(
-                    'Thruster_R',
-                    <group
-                      ref={thrusterPlumeRRef}
-                      position={[0.46, 0.62, -0.95]}
-                      rotation={[Math.PI / 2 - 0.52, 0, 0]}
-                      visible={false}
-                    >
-                      <mesh
-                        geometry={fxGeos.plumeOuter}
-                        material={mats.thrusterPlume}
-                        raycast={NOOP_RAYCAST}
-                      />
-                      <mesh
-                        geometry={fxGeos.plumeInner}
-                        material={mats.thrusterPlumeCore}
-                        raycast={NOOP_RAYCAST}
-                      />
-                    </group>,
-                  )}
-
-                  {/* 头部颈椎枢轴 */}
-                  <group position={PIVOTS.head}>
-                    <group ref={headJointRef}>
-                      <group
-                        position={[
-                          -PIVOTS.head[0],
-                          -PIVOTS.head[1],
-                          -PIVOTS.head[2],
-                        ]}
-                      >
-                        {renderPartNode('Head_Armor')}
-                        {renderPartNode('Head_Visor')}
-                        {renderPartNode('Head_Sensors')}
+          {/* 骨盆重心节点 */}
+          <group position={JGR_PIVOTS.pelvis}>
+            <group ref={pelvisJointRef}>
+              <group
+                position={[
+                  -JGR_PIVOTS.pelvis[0],
+                  -JGR_PIVOTS.pelvis[1],
+                  -JGR_PIVOTS.pelvis[2],
+                ]}
+              >
+                {renderPartNode(
+                  'Abdomen',
+                  <>
+                    <group position={JGR_PIVOTS.skirtFront}>
+                      <group ref={skirtFrontRef}>
+                        <mesh
+                          ref={(m) => {
+                            dynamicMeshesRef.current.skirtFront = m
+                          }}
+                          geometry={assemblies.skirtFront}
+                          material={mats.paletteArray}
+                          frustumCulled={false}
+                          raycast={NOOP_RAYCAST}
+                        />
+                        {wireframeMode && (
+                          <lineSegments
+                            ref={(n) => {
+                              edgeLinesRef.current.skirtFront = n
+                            }}
+                            material={mats.edgeLineMaterial}
+                            frustumCulled={false}
+                            raycast={NOOP_RAYCAST}
+                          />
+                        )}
                       </group>
                     </group>
-                  </group>
-
-                  {/* 左肩与左臂运动链 */}
-                  <group position={PIVOTS.shoulderL}>
-                    <group ref={shoulderArmorLRef}>
-                      <group
-                        position={[
-                          -PIVOTS.shoulderL[0],
-                          -PIVOTS.shoulderL[1],
-                          -PIVOTS.shoulderL[2],
-                        ]}
-                      >
-                        {renderPartNode('Shoulder_L')}
-                        {renderPartNode('Hydraulic_L')}
+                    <group position={JGR_PIVOTS.skirtLeft}>
+                      <group ref={skirtLeftRef}>
+                        <mesh
+                          ref={(m) => {
+                            dynamicMeshesRef.current.skirtLeft = m
+                          }}
+                          geometry={assemblies.skirtLeft}
+                          material={mats.paletteArray}
+                          frustumCulled={false}
+                          raycast={NOOP_RAYCAST}
+                        />
+                        {wireframeMode && (
+                          <lineSegments
+                            ref={(n) => {
+                              edgeLinesRef.current.skirtLeft = n
+                            }}
+                            material={mats.edgeLineMaterial}
+                            frustumCulled={false}
+                            raycast={NOOP_RAYCAST}
+                          />
+                        )}
                       </group>
                     </group>
-                    <group ref={armLJointRef}>
-                      <group
-                        position={[
-                          -PIVOTS.shoulderL[0],
-                          -PIVOTS.shoulderL[1],
-                          -PIVOTS.shoulderL[2],
-                        ]}
-                      >
-                        {renderPartNode('UpperArm_L')}
-                        <group position={PIVOTS.elbowL}>
-                          <group ref={elbowLJointRef}>
-                            <group
-                              position={[
-                                -PIVOTS.elbowL[0],
-                                -PIVOTS.elbowL[1],
-                                -PIVOTS.elbowL[2],
-                              ]}
-                            >
-                              {renderPartNode(
-                                'Forearm_L',
-                                renderForearmDynamic(-1),
-                              )}
-                              {renderPartNode(
-                                'Weapon_L',
-                                renderWeaponDynamic(-1),
-                              )}
+                    <group position={JGR_PIVOTS.skirtRight}>
+                      <group ref={skirtRightRef}>
+                        <mesh
+                          ref={(m) => {
+                            dynamicMeshesRef.current.skirtRight = m
+                          }}
+                          geometry={assemblies.skirtRight}
+                          material={mats.paletteArray}
+                          frustumCulled={false}
+                          raycast={NOOP_RAYCAST}
+                        />
+                        {wireframeMode && (
+                          <lineSegments
+                            ref={(n) => {
+                              edgeLinesRef.current.skirtRight = n
+                            }}
+                            material={mats.edgeLineMaterial}
+                            frustumCulled={false}
+                            raycast={NOOP_RAYCAST}
+                          />
+                        )}
+                      </group>
+                    </group>
+                    <group position={JGR_PIVOTS.skirtRear}>
+                      <group ref={skirtRearRef}>
+                        <mesh
+                          ref={(m) => {
+                            dynamicMeshesRef.current.skirtRear = m
+                          }}
+                          geometry={assemblies.skirtRear}
+                          material={mats.paletteArray}
+                          frustumCulled={false}
+                          raycast={NOOP_RAYCAST}
+                        />
+                        {wireframeMode && (
+                          <lineSegments
+                            ref={(n) => {
+                              edgeLinesRef.current.skirtRear = n
+                            }}
+                            material={mats.edgeLineMaterial}
+                            frustumCulled={false}
+                            raycast={NOOP_RAYCAST}
+                          />
+                        )}
+                      </group>
+                    </group>
+                  </>,
+                )}
+
+                {/* 腰腹脊柱节点 */}
+                <group position={JGR_PIVOTS.spine}>
+                  <group ref={spineJointRef}>
+                    <group
+                      position={[
+                        -JGR_PIVOTS.spine[0],
+                        -JGR_PIVOTS.spine[1],
+                        -JGR_PIVOTS.spine[2],
+                      ]}
+                    >
+                      {/* 胸腔节点 */}
+                      <group position={JGR_PIVOTS.chest}>
+                        <group ref={chestJointRef}>
+                          <group
+                            ref={chestInnerSpaceRef}
+                            position={[
+                              -JGR_PIVOTS.chest[0],
+                              -JGR_PIVOTS.chest[1],
+                              -JGR_PIVOTS.chest[2],
+                            ]}
+                          >
+                            {renderPartNode('Torso_Main')}
+                            {renderPartNode('Chest_Armor')}
+
+                            {/* 胸口深嵌精密硬表面「机械八卦核能涡轮炉」 */}
+                            {renderPartNode(
+                              'Chest_Core',
+                              <>
+                                <group
+                                  ref={turbineBladesRef}
+                                  position={[0, BAGUA_CORE_Y, BAGUA_CORE_Z - 0.3]}
+                                >
+                                  <mesh
+                                    ref={(m) => {
+                                      dynamicMeshesRef.current.turbineBlades = m
+                                    }}
+                                    geometry={assemblies.turbineBlades}
+                                    material={mats.paletteArray}
+                                    frustumCulled={false}
+                                    raycast={NOOP_RAYCAST}
+                                  />
+                                  {wireframeMode && (
+                                    <lineSegments
+                                      ref={(n) => {
+                                        edgeLinesRef.current.turbineBlades = n
+                                      }}
+                                      material={mats.edgeLineMaterial}
+                                      frustumCulled={false}
+                                      raycast={NOOP_RAYCAST}
+                                    />
+                                  )}
+                                </group>
+                                <group
+                                  ref={baguaOuterRingRef}
+                                  position={[
+                                    0,
+                                    BAGUA_CORE_Y,
+                                    BAGUA_CORE_Z - 0.09,
+                                  ]}
+                                >
+                                  <mesh
+                                    ref={(m) => {
+                                      dynamicMeshesRef.current.baguaOuterRing = m
+                                    }}
+                                    geometry={assemblies.baguaOuterRing}
+                                    material={mats.paletteArray}
+                                    frustumCulled={false}
+                                    raycast={NOOP_RAYCAST}
+                                  />
+                                  {wireframeMode && (
+                                    <lineSegments
+                                      ref={(n) => {
+                                        edgeLinesRef.current.baguaOuterRing = n
+                                      }}
+                                      material={mats.edgeLineMaterial}
+                                      frustumCulled={false}
+                                      raycast={NOOP_RAYCAST}
+                                    />
+                                  )}
+                                </group>
+                                <group
+                                  ref={taijiInnerDiscRef}
+                                  position={[
+                                    0,
+                                    BAGUA_CORE_Y,
+                                    BAGUA_CORE_Z - 0.02,
+                                  ]}
+                                >
+                                  <mesh
+                                    ref={(m) => {
+                                      dynamicMeshesRef.current.taijiInnerDisc = m
+                                    }}
+                                    geometry={assemblies.taijiInnerDisc}
+                                    material={mats.paletteArray}
+                                    frustumCulled={false}
+                                    raycast={NOOP_RAYCAST}
+                                  />
+                                  {wireframeMode && (
+                                    <lineSegments
+                                      ref={(n) => {
+                                        edgeLinesRef.current.taijiInnerDisc = n
+                                      }}
+                                      material={mats.edgeLineMaterial}
+                                      frustumCulled={false}
+                                      raycast={NOOP_RAYCAST}
+                                    />
+                                  )}
+                                </group>
+                                <mesh
+                                  ref={coreHaloShellRef}
+                                  position={[
+                                    0,
+                                    BAGUA_CORE_Y,
+                                    BAGUA_CORE_Z - 0.36,
+                                  ]}
+                                  geometry={coreHaloGeo}
+                                  material={mats.coreHaloShellMat}
+                                  raycast={NOOP_RAYCAST}
+                                />
+                                <sprite
+                                  ref={reactorGlowSpriteRef}
+                                  position={[
+                                    0,
+                                    BAGUA_CORE_Y,
+                                    BAGUA_CORE_Z - 0.24,
+                                  ]}
+                                  material={mats.reactorGlowSpriteMat}
+                                  raycast={NOOP_RAYCAST}
+                                />
+                                {!wireframeMode && (
+                                  <mesh
+                                    position={[
+                                      0,
+                                      BAGUA_CORE_Y,
+                                      BAGUA_CORE_Z + 0.02,
+                                    ]}
+                                    geometry={assemblies.coreOpticalGlassGeo}
+                                    material={mats.coreOpticalGlassMat}
+                                    raycast={NOOP_RAYCAST}
+                                  />
+                                )}
+                              </>,
+                            )}
+
+                            {/* 背后 5 片三段及踝重装「机械披风 / 战袍」（垂落至脚踝上方 Y ≈ 0.45！） */}
+                            {renderPartNode(
+                              'Back_Frame',
+                              <>
+                                {JGR_PIVOTS.capeMounts.map((pos, idx) => (
+                                  <group
+                                    key={idx}
+                                    position={[pos[0], pos[1], pos[2]]}
+                                  >
+                                    <group
+                                      ref={(el) => {
+                                        capeSeg0Refs.current[idx] = el
+                                      }}
+                                    >
+                                      <mesh
+                                        ref={(m) => {
+                                          dynamicMeshesRef.current[
+                                            `cape0_${idx}`
+                                          ] = m
+                                        }}
+                                        geometry={assemblies.capeSeg0Geo}
+                                        material={mats.paletteArray}
+                                        frustumCulled={false}
+                                        raycast={NOOP_RAYCAST}
+                                      />
+                                      {wireframeMode && (
+                                        <lineSegments
+                                          ref={(n) => {
+                                            edgeLinesRef.current[
+                                              `cape0_${idx}`
+                                            ] = n
+                                          }}
+                                          material={mats.edgeLineMaterial}
+                                          frustumCulled={false}
+                                          raycast={NOOP_RAYCAST}
+                                        />
+                                      )}
+                                      <group position={[0, -CAPE_SEG0_LEN, 0]}>
+                                        <group
+                                          ref={(el) => {
+                                            capeSeg1Refs.current[idx] = el
+                                          }}
+                                        >
+                                          <mesh
+                                            ref={(m) => {
+                                              dynamicMeshesRef.current[
+                                                `cape1_${idx}`
+                                              ] = m
+                                            }}
+                                            geometry={assemblies.capeSeg1Geo}
+                                            material={mats.paletteArray}
+                                            frustumCulled={false}
+                                            raycast={NOOP_RAYCAST}
+                                          />
+                                          {wireframeMode && (
+                                            <lineSegments
+                                              ref={(n) => {
+                                                edgeLinesRef.current[
+                                                  `cape1_${idx}`
+                                                ] = n
+                                              }}
+                                              material={mats.edgeLineMaterial}
+                                              frustumCulled={false}
+                                              raycast={NOOP_RAYCAST}
+                                            />
+                                          )}
+                                          <group
+                                            position={[0, -CAPE_SEG1_LEN, 0]}
+                                          >
+                                            <group
+                                              ref={(el) => {
+                                                capeSeg2Refs.current[idx] = el
+                                              }}
+                                            >
+                                              <mesh
+                                                ref={(m) => {
+                                                  dynamicMeshesRef.current[
+                                                    `cape2_${idx}`
+                                                  ] = m
+                                                }}
+                                                geometry={
+                                                  assemblies.capeSeg2Geo
+                                                }
+                                                material={mats.paletteArray}
+                                                frustumCulled={false}
+                                                raycast={NOOP_RAYCAST}
+                                              />
+                                              {wireframeMode && (
+                                                <lineSegments
+                                                  ref={(n) => {
+                                                    edgeLinesRef.current[
+                                                      `cape2_${idx}`
+                                                    ] = n
+                                                  }}
+                                                  material={
+                                                    mats.edgeLineMaterial
+                                                  }
+                                                  frustumCulled={false}
+                                                  raycast={NOOP_RAYCAST}
+                                                />
+                                              )}
+                                            </group>
+                                          </group>
+                                        </group>
+                                      </group>
+                                    </group>
+                                  </group>
+                                ))}
+                              </>,
+                            )}
+                            {renderPartNode('Cooling_System')}
+                            {renderPartNode('Thruster_L')}
+                            {renderPartNode('Thruster_R')}
+
+                            {/* 关圣帝君头部：冲天凤翅战盔 + 重枣面 + 丹凤眼 + 100% 胸前五绺机械长髯 */}
+                            <group position={JGR_PIVOTS.head}>
+                              <group ref={headJointRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.head[0],
+                                    -JGR_PIVOTS.head[1],
+                                    -JGR_PIVOTS.head[2],
+                                  ]}
+                                >
+                                  {renderPartNode('Head_Armor')}
+                                  {renderPartNode('Head_Visor')}
+                                  {renderPartNode(
+                                    'Head_Sensors',
+                                    <>
+                                      {JGR_PIVOTS.beardMounts.map(
+                                        (bPos, idx) => {
+                                          const lenS = BEARD_LENGTH_SCALES[idx]
+                                          return (
+                                            <group
+                                              key={idx}
+                                              position={[
+                                                bPos[0],
+                                                bPos[1],
+                                                bPos[2],
+                                              ]}
+                                              scale={[1, lenS, 1]}
+                                            >
+                                              <group
+                                                ref={(el) => {
+                                                  beardUpperRefs.current[idx] =
+                                                    el
+                                                }}
+                                              >
+                                                <mesh
+                                                  ref={(m) => {
+                                                    dynamicMeshesRef.current[
+                                                      `beardU_${idx}`
+                                                    ] = m
+                                                  }}
+                                                  geometry={
+                                                    assemblies.beardUpperGeo
+                                                  }
+                                                  material={mats.paletteArray}
+                                                  frustumCulled={false}
+                                                  raycast={NOOP_RAYCAST}
+                                                />
+                                                <group
+                                                  position={[0, -0.46, 0.34]}
+                                                >
+                                                  <group
+                                                    ref={(el) => {
+                                                      beardLowerRefs.current[
+                                                        idx
+                                                      ] = el
+                                                    }}
+                                                  >
+                                                    <mesh
+                                                      ref={(m) => {
+                                                        dynamicMeshesRef.current[
+                                                          `beardL_${idx}`
+                                                        ] = m
+                                                      }}
+                                                      geometry={
+                                                        assemblies.beardLowerGeo
+                                                      }
+                                                      material={
+                                                        mats.paletteArray
+                                                      }
+                                                      frustumCulled={false}
+                                                      raycast={NOOP_RAYCAST}
+                                                    />
+                                                  </group>
+                                                </group>
+                                              </group>
+                                            </group>
+                                          )
+                                        },
+                                      )}
+                                    </>,
+                                  )}
+                                </group>
+                              </group>
                             </group>
-                          </group>
-                        </group>
-                      </group>
-                    </group>
-                  </group>
 
-                  {/* 右肩与右臂运动链 */}
-                  <group position={PIVOTS.shoulderR}>
-                    <group ref={shoulderArmorRRef}>
-                      <group
-                        position={[
-                          -PIVOTS.shoulderR[0],
-                          -PIVOTS.shoulderR[1],
-                          -PIVOTS.shoulderR[2],
-                        ]}
-                      >
-                        {renderPartNode('Shoulder_R')}
-                        {renderPartNode('Hydraulic_R')}
-                      </group>
-                    </group>
-                    <group ref={armRJointRef}>
-                      <group
-                        position={[
-                          -PIVOTS.shoulderR[0],
-                          -PIVOTS.shoulderR[1],
-                          -PIVOTS.shoulderR[2],
-                        ]}
-                      >
-                        {renderPartNode('UpperArm_R')}
-                        <group position={PIVOTS.elbowR}>
-                          <group ref={elbowRJointRef}>
-                            <group
-                              position={[
-                                -PIVOTS.elbowR[0],
-                                -PIVOTS.elbowR[1],
-                                -PIVOTS.elbowR[2],
-                              ]}
-                            >
-                              {renderPartNode(
-                                'Forearm_R',
-                                renderForearmDynamic(1),
-                              )}
-                              {renderPartNode(
-                                'Weapon_R',
-                                renderWeaponDynamic(1),
-                              )}
+                            {/* 左臂运动链 */}
+                            <group position={JGR_PIVOTS.shoulderL}>
+                              <group ref={shoulderArmorLRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.shoulderL[0],
+                                    -JGR_PIVOTS.shoulderL[1],
+                                    -JGR_PIVOTS.shoulderL[2],
+                                  ]}
+                                >
+                                  {renderPartNode('Shoulder_L')}
+                                  {renderPartNode('Hydraulic_L')}
+                                </group>
+                              </group>
+                              <group ref={armLJointRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.shoulderL[0],
+                                    -JGR_PIVOTS.shoulderL[1],
+                                    -JGR_PIVOTS.shoulderL[2],
+                                  ]}
+                                >
+                                  {renderPartNode('UpperArm_L')}
+                                  <group position={JGR_PIVOTS.elbowL}>
+                                    <group ref={elbowLJointRef}>
+                                      <group
+                                        position={[
+                                          -JGR_PIVOTS.elbowL[0],
+                                          -JGR_PIVOTS.elbowL[1],
+                                          -JGR_PIVOTS.elbowL[2],
+                                        ]}
+                                      >
+                                        {renderPartNode(
+                                          'Forearm_L',
+                                          <group
+                                            position={JGR_PIVOTS.wristL}
+                                            rotation={[
+                                              -ELBOW_FLEX_RAD,
+                                              0,
+                                              -ARM_SPREAD_RAD,
+                                            ]}
+                                          >
+                                            <mesh
+                                              ref={(m) => {
+                                                dynamicMeshesRef.current.handL =
+                                                  m
+                                              }}
+                                              geometry={assemblies.handL}
+                                              material={mats.paletteArray}
+                                              frustumCulled={false}
+                                              raycast={NOOP_RAYCAST}
+                                            />
+                                            {wireframeMode && (
+                                              <lineSegments
+                                                ref={(n) => {
+                                                  edgeLinesRef.current.handL = n
+                                                }}
+                                                material={mats.edgeLineMaterial}
+                                                frustumCulled={false}
+                                                raycast={NOOP_RAYCAST}
+                                              />
+                                            )}
+                                          </group>,
+                                        )}
+                                        {renderPartNode('Weapon_L')}
+                                      </group>
+                                    </group>
+                                  </group>
+                                </group>
+                              </group>
+                            </group>
+
+                            {/* 右臂运动链 + 战斗挥斩态 13.2m 青龙偃月重工热能大刀 */}
+                            <group position={JGR_PIVOTS.shoulderR}>
+                              <group ref={shoulderArmorRRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.shoulderR[0],
+                                    -JGR_PIVOTS.shoulderR[1],
+                                    -JGR_PIVOTS.shoulderR[2],
+                                  ]}
+                                >
+                                  {renderPartNode('Shoulder_R')}
+                                  {renderPartNode('Hydraulic_R')}
+                                </group>
+                              </group>
+                              <group ref={armRJointRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.shoulderR[0],
+                                    -JGR_PIVOTS.shoulderR[1],
+                                    -JGR_PIVOTS.shoulderR[2],
+                                  ]}
+                                >
+                                  {renderPartNode('UpperArm_R')}
+                                  <group position={JGR_PIVOTS.elbowR}>
+                                    <group ref={elbowRJointRef}>
+                                      <group
+                                        position={[
+                                          -JGR_PIVOTS.elbowR[0],
+                                          -JGR_PIVOTS.elbowR[1],
+                                          -JGR_PIVOTS.elbowR[2],
+                                        ]}
+                                      >
+                                        {renderPartNode(
+                                          'Forearm_R',
+                                          <group
+                                            position={JGR_PIVOTS.wristR}
+                                            rotation={[
+                                              -ELBOW_FLEX_RAD,
+                                              0,
+                                              ARM_SPREAD_RAD,
+                                            ]}
+                                          >
+                                            <mesh
+                                              ref={(m) => {
+                                                dynamicMeshesRef.current.handR =
+                                                  m
+                                              }}
+                                              geometry={assemblies.handR}
+                                              material={mats.paletteArray}
+                                              frustumCulled={false}
+                                              raycast={NOOP_RAYCAST}
+                                            />
+                                            {wireframeMode && (
+                                              <lineSegments
+                                                ref={(n) => {
+                                                  edgeLinesRef.current.handR = n
+                                                }}
+                                                material={mats.edgeLineMaterial}
+                                                frustumCulled={false}
+                                                raycast={NOOP_RAYCAST}
+                                              />
+                                            )}
+                                          </group>,
+                                        )}
+                                        {renderPartNode('Weapon_R')}
+                                      </group>
+                                    </group>
+                                  </group>
+                                </group>
+                              </group>
                             </group>
                           </group>
                         </group>
@@ -1570,37 +1908,41 @@ export function MechModel({
                     </group>
                   </group>
                 </group>
-              </group>
-            </group>
 
-            {/* 左下肢运动链（髋 -> 膝 -> 踝） */}
-            <group position={PIVOTS.hipL}>
-              <group ref={hipLJointRef}>
-                <group
-                  position={[-PIVOTS.hipL[0], -PIVOTS.hipL[1], -PIVOTS.hipL[2]]}
-                >
-                  {renderPartNode('Thigh_L')}
-                  <group position={PIVOTS.kneeL}>
-                    <group ref={kneeLJointRef}>
-                      <group
-                        position={[
-                          -PIVOTS.kneeL[0],
-                          -PIVOTS.kneeL[1],
-                          -PIVOTS.kneeL[2],
-                        ]}
-                      >
-                        {renderPartNode('Knee_L')}
-                        {renderPartNode('Shin_L')}
-                        <group position={PIVOTS.ankleL}>
-                          <group ref={ankleLJointRef}>
-                            <group
-                              position={[
-                                -PIVOTS.ankleL[0],
-                                -PIVOTS.ankleL[1],
-                                -PIVOTS.ankleL[2],
-                              ]}
-                            >
-                              {renderPartNode('Foot_L')}
+                {/* 左下肢运动链 */}
+                <group position={JGR_PIVOTS.hipL}>
+                  <group ref={hipLJointRef}>
+                    <group
+                      position={[
+                        -JGR_PIVOTS.hipL[0],
+                        -JGR_PIVOTS.hipL[1],
+                        -JGR_PIVOTS.hipL[2],
+                      ]}
+                    >
+                      {renderPartNode('Thigh_L')}
+                      <group position={JGR_PIVOTS.kneeL}>
+                        <group ref={kneeLJointRef}>
+                          <group
+                            position={[
+                              -JGR_PIVOTS.kneeL[0],
+                              -JGR_PIVOTS.kneeL[1],
+                              -JGR_PIVOTS.kneeL[2],
+                            ]}
+                          >
+                            {renderPartNode('Knee_L')}
+                            {renderPartNode('Shin_L')}
+                            <group position={JGR_PIVOTS.ankleL}>
+                              <group ref={ankleLJointRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.ankleL[0],
+                                    -JGR_PIVOTS.ankleL[1],
+                                    -JGR_PIVOTS.ankleL[2],
+                                  ]}
+                                >
+                                  {renderPartNode('Foot_L')}
+                                </group>
+                              </group>
                             </group>
                           </group>
                         </group>
@@ -1608,37 +1950,41 @@ export function MechModel({
                     </group>
                   </group>
                 </group>
-              </group>
-            </group>
 
-            {/* 右下肢运动链（髋 -> 膝 -> 踝） */}
-            <group position={PIVOTS.hipR}>
-              <group ref={hipRJointRef}>
-                <group
-                  position={[-PIVOTS.hipR[0], -PIVOTS.hipR[1], -PIVOTS.hipR[2]]}
-                >
-                  {renderPartNode('Thigh_R')}
-                  <group position={PIVOTS.kneeR}>
-                    <group ref={kneeRJointRef}>
-                      <group
-                        position={[
-                          -PIVOTS.kneeR[0],
-                          -PIVOTS.kneeR[1],
-                          -PIVOTS.kneeR[2],
-                        ]}
-                      >
-                        {renderPartNode('Knee_R')}
-                        {renderPartNode('Shin_R')}
-                        <group position={PIVOTS.ankleR}>
-                          <group ref={ankleRJointRef}>
-                            <group
-                              position={[
-                                -PIVOTS.ankleR[0],
-                                -PIVOTS.ankleR[1],
-                                -PIVOTS.ankleR[2],
-                              ]}
-                            >
-                              {renderPartNode('Foot_R')}
+                {/* 右下肢运动链 */}
+                <group position={JGR_PIVOTS.hipR}>
+                  <group ref={hipRJointRef}>
+                    <group
+                      position={[
+                        -JGR_PIVOTS.hipR[0],
+                        -JGR_PIVOTS.hipR[1],
+                        -JGR_PIVOTS.hipR[2],
+                      ]}
+                    >
+                      {renderPartNode('Thigh_R')}
+                      <group position={JGR_PIVOTS.kneeR}>
+                        <group ref={kneeRJointRef}>
+                          <group
+                            position={[
+                              -JGR_PIVOTS.kneeR[0],
+                              -JGR_PIVOTS.kneeR[1],
+                              -JGR_PIVOTS.kneeR[2],
+                            ]}
+                          >
+                            {renderPartNode('Knee_R')}
+                            {renderPartNode('Shin_R')}
+                            <group position={JGR_PIVOTS.ankleR}>
+                              <group ref={ankleRJointRef}>
+                                <group
+                                  position={[
+                                    -JGR_PIVOTS.ankleR[0],
+                                    -JGR_PIVOTS.ankleR[1],
+                                    -JGR_PIVOTS.ankleR[2],
+                                  ]}
+                                >
+                                  {renderPartNode('Foot_R')}
+                                </group>
+                              </group>
                             </group>
                           </group>
                         </group>
@@ -1653,4 +1999,4 @@ export function MechModel({
       </Bvh>
     </group>
   )
-}
+})

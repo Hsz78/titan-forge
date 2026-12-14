@@ -1,0 +1,1158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JGR-001 玄甲铁壁 · 60FPS 亮白重工影棚 3D 机甲</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: linear-gradient(180deg, #edf1f5 0%, #dfe6ee 100%);
+      color: #1e293b;
+      font-family: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+      user-select: none;
+    }
+    #canvas-host { position: fixed; inset: 0; width: 100%; height: 100%; }
+    .mono { font-family: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+    /* 现代亮白影棚卡片（禁用高开销 backdrop-filter，稳保 60FPS） */
+    .card {
+      background: rgba(255, 255, 255, 0.93);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 12px;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+
+    /* 左上角精简工业铭牌 */
+    .top-left {
+      position: fixed; top: 16px; left: 16px; z-index: 20; width: 252px;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    .top-left .card { pointer-events: auto; overflow: hidden; }
+    .card-hd {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; background: rgba(248, 250, 252, 0.9);
+      border-bottom: 1px solid rgba(203, 213, 225, 0.7);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block; margin-right: 6px; }
+    .title { font-size: 12.5px; font-weight: 700; letter-spacing: 0.05em; color: #0f172a; }
+    .fps-box { font-size: 11px; color: #64748b; }
+    .fps-box strong { color: #0f172a; }
+    .specs-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 14px;
+    }
+    .spec-lbl { font-size: 9.5px; color: #64748b; }
+    .spec-val { font-size: 11px; font-weight: 700; color: #1e293b; margin-top: 2px; }
+    .status-note {
+      padding: 9px 12px; border-left: 4px solid #1e293b;
+      font-size: 11px; line-height: 1.45; color: #475569;
+    }
+    .status-note b { display: block; color: #0f172a; margin-bottom: 2px; }
+
+    /* 右侧可折叠「结构检视器」面板（平滑滑出屏幕右侧） */
+    .inspector {
+      position: fixed; top: 16px; right: 16px; bottom: 84px; z-index: 25;
+      width: 300px; display: flex; flex-direction: column; overflow: hidden;
+      transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .inspector.collapsed {
+      transform: translateX(calc(100% + 24px));
+      pointer-events: none;
+    }
+    .collapse-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700;
+      border: 1px solid #cbd5e1; background: #ffffff; color: #334155; cursor: pointer;
+      transition: all 140ms ease;
+    }
+    .collapse-btn:hover { background: #1e293b; color: #ffffff; border-color: #1e293b; }
+
+    /* 右边缘收起态【展开面板】常驻小标签 */
+    .expand-tab {
+      position: fixed; top: 50%; right: 0; transform: translateY(-50%) translateX(100%);
+      z-index: 26; padding: 14px 8px; border-radius: 10px 0 0 10px; border-right: 0;
+      background: rgba(255, 255, 255, 0.95); border: 1px solid rgba(148, 163, 184, 0.5);
+      box-shadow: -4px 6px 20px rgba(15, 23, 42, 0.1);
+      writing-mode: vertical-rl; font-size: 12px; font-weight: 700; letter-spacing: 0.16em;
+      color: #1e293b; cursor: pointer;
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+    }
+    .expand-tab.visible { transform: translateY(-50%) translateX(0); }
+    .expand-tab:hover { background: #1e293b; color: #ffffff; }
+
+    .inspector-body { padding: 12px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+    .part-card {
+      padding: 9px 11px; border-radius: 8px; border: 1px solid #e2e8f0; background: #ffffff;
+      cursor: pointer; text-align: left; transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .part-card:hover { border-color: #64748b; background: #f8fafc; }
+    .part-card.active { border-color: #9c7a3c; background: #fffbeb; }
+    .part-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; color: #0f172a; }
+    .part-tag { font-size: 10px; color: #8a682e; }
+    .part-desc { font-size: 10.5px; color: #64748b; margin-top: 3px; line-height: 1.4; }
+    .mat-legend {
+      margin-top: 4px; padding: 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0;
+      display: flex; flex-direction: column; gap: 6px; font-size: 11px;
+    }
+    .mat-row { display: flex; align-items: center; gap: 8px; color: #334155; }
+    .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(15,23,42,0.2); flex-shrink: 0; }
+
+    /* 底部居中：极简磨砂白胶囊招式与视角控制栏 */
+    .bottom-dock {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 30;
+      display: flex; align-items: center; gap: 4px; padding: 6px 8px;
+      border-radius: 9999px; background: rgba(255, 255, 255, 0.94);
+      border: 1px solid rgba(148, 163, 184, 0.48);
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.1), 0 2px 6px rgba(15, 23, 42, 0.05);
+      max-width: 96vw; overflow-x: auto;
+    }
+    .sep { width: 1px; height: 20px; background: rgba(148, 163, 184, 0.45); margin: 0 4px; flex-shrink: 0; }
+    .pill-btn {
+      height: 32px; padding: 0 13px; border-radius: 9999px; border: none; background: transparent;
+      color: #475569; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .pill-btn:hover { background: rgba(15, 23, 42, 0.06); color: #0f172a; }
+    .pill-btn.active { background: #1e293b; color: #ffffff; }
+    .pill-btn.bronze { background: #8a682e; color: #ffffff; }
+    .pill-btn.cinnabar { background: #8b2626; color: #ffffff; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-host"></div>
+
+  <!-- 左上角工业铭牌 + 实时 FPS -->
+  <div class="top-left">
+    <div class="card">
+      <div class="card-hd">
+        <span class="title"><span class="dot"></span>JGR-001 玄甲铁壁</span>
+        <span class="fps-box mono"><strong id="fps-val">-- FPS</strong> | <span id="ms-val">-- ms</span></span>
+      </div>
+      <div class="specs-grid">
+        <div><div class="spec-lbl">总高</div><div class="spec-val mono">10.0 u</div></div>
+        <div><div class="spec-lbl">主甲</div><div class="spec-val mono">M 0.82</div></div>
+        <div><div class="spec-lbl">骨架</div><div class="spec-val mono">M 0.92</div></div>
+        <div><div class="spec-lbl">核心</div><div class="spec-val mono">5 层</div></div>
+      </div>
+    </div>
+    <div class="card status-note" id="action-desc">
+      <b>① 沉稳弓步戒备式</b>
+      低重心弓步待机，自然呼吸、5 层浑天仪核心高速运转，双翎与靠旗弹性随动。
+    </div>
+  </div>
+
+  <!-- 右边缘收起态【展开面板】小标签 -->
+  <button id="expand-tab" class="expand-tab" type="button">展开面板</button>
+
+  <!-- 右侧可折叠「结构检视器」面板 -->
+  <aside id="inspector" class="card inspector">
+    <div class="card-hd">
+      <span class="title">结构检视器</span>
+      <button id="collapse-btn" class="collapse-btn" type="button">收起面板 &rsaquo;</button>
+    </div>
+    <div class="inspector-body">
+      <button class="part-card active" data-cam="front45" type="button">
+        <div class="part-top"><span>全景英雄斜 45°</span><span class="part-tag mono">CAM-01</span></div>
+        <div class="part-desc">亮白工业影棚 + 双层精细拓扑网格 + 接触阴影全景检视。</div>
+      </button>
+      <button class="part-card" data-cam="core" type="button">
+        <div class="part-top"><span>5 层重工浑天仪涡轮核心</span><span class="part-tag mono">3,850 MW</span></div>
+        <div class="part-desc">八角钛框与 8 内六角螺栓 → 紫铜线圈 → 16 叶涡轮与双浑天环 → 等离子球 → 弧形光学罩。</div>
+      </button>
+      <button class="part-card" data-cam="head" type="button">
+        <div class="part-top"><span>战神双翎头雕与面甲</span><span class="part-tag mono">弹性随动</span></div>
+        <div class="part-desc">沉稳古铜金雉鸡双翎长天线、冷峻武将面甲与高领护颈。</div>
+      </button>
+      <button class="part-card" data-cam="weapon" type="button">
+        <div class="part-top"><span>高频唐横刀 &amp; 青龙偃月刀</span><span class="part-tag mono">2× / 1.26×</span></div>
+        <div class="part-desc">拉丝钢重金属刀身 + 炽热刃口与零开销叠加光晕层。</div>
+      </button>
+      <button class="part-card" data-cam="rear" type="button">
+        <div class="part-top"><span>四面大将靠旗矢量推进翼</span><span class="part-tag mono">紧凑光束</span></div>
+        <div class="part-desc">暗钛钢翼刃配紧凑等离子喷口光束，随动惯性回弹。</div>
+      </button>
+
+      <div class="mat-legend">
+        <strong style="color:#0f172a">真·重金属 PBR 材质参数</strong>
+        <div class="mat-row"><span class="swatch" style="background:#2d3748"></span>主装甲暗钛钢：M 0.82 / R 0.34</div>
+        <div class="mat-row"><span class="swatch" style="background:#1a202c"></span>锻钢内构液压：M 0.92 / R 0.24</div>
+        <div class="mat-row"><span class="swatch" style="background:#9c7a3c"></span>沉稳古铜金边：M 0.88 / R 0.28</div>
+        <div class="mat-row"><span class="swatch" style="background:#8b2626"></span>暗朱砂红内衬：M 0.42 / R 0.44</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 底部居中极简胶囊控制条 -->
+  <nav class="bottom-dock" aria-label="招式与视角控制">
+    <button class="pill-btn active" data-act="stance" type="button">弓步戒备</button>
+    <button class="pill-btn" data-act="salute" type="button">抱拳礼</button>
+    <button class="pill-btn" data-act="thrust" type="button">唐刃突刺</button>
+    <button class="pill-btn" data-act="cleave" type="button">力劈华山</button>
+    <div class="sep"></div>
+    <button id="btn-tang" class="pill-btn cinnabar" type="button">唐刃·出鞘</button>
+    <button id="btn-guandao" class="pill-btn bronze" type="button">青龙·持握</button>
+    <button id="btn-wings" class="pill-btn" type="button">靠旗展翼</button>
+    <div class="sep"></div>
+    <button id="btn-core" class="pill-btn" type="button">核心特写</button>
+    <button id="btn-reset" class="pill-btn" type="button">重置视角</button>
+  </nav>
+
+  <script type="module">
+    import * as THREE from 'three'
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+
+    // =========================================================================
+    // 1. 60FPS 原生抗锯齿渲染管线（零 EffectComposer / 零 Bloom / DPR <= 1.5）
+    // =========================================================================
+    const host = document.getElementById('canvas-host')
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    renderer.setSize(window.innerWidth, window.innerHeight)
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.toneMappingExposure = 1.15
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    host.appendChild(renderer.domElement)
+
+    const scene = new THREE.Scene()
+    scene.fog = new THREE.FogExp2(0xe6ecf2, 0.012)
+
+    // 亮白工业影棚竖向渐变背景贴图（#edf1f5 -> #dfe6ee）
+    function createStudioBgTex() {
+      const c = document.createElement('canvas')
+      c.width = 4; c.height = 256
+      const ctx = c.getContext('2d')
+      const g = ctx.createLinearGradient(0, 0, 0, 256)
+      g.addColorStop(0.0, '#edf1f5')
+      g.addColorStop(0.55, '#e6ecf2')
+      g.addColorStop(1.0, '#dfe6ee')
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, 4, 256)
+      const tex = new THREE.CanvasTexture(c)
+      tex.colorSpace = THREE.SRGBColorSpace
+      return tex
+    }
+    scene.background = createStudioBgTex()
+
+    // 高对比度 Studio Softbox PMREM 环境反射贴图（顶部强柔光箱 + 冷暖侧灯 + 吸光黑旗）
+    function createSoftboxEnv(gl) {
+      const pmrem = new THREE.PMREMGenerator(gl)
+      const env = new THREE.Scene()
+      env.background = new THREE.Color('#222a36')
+      const addLightPanel = (w, h, hex, mul, pos) => {
+        const mesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(hex).multiplyScalar(mul),
+            side: THREE.DoubleSide,
+          }),
+        )
+        mesh.position.set(...pos)
+        mesh.lookAt(0, 0, 0)
+        env.add(mesh)
+      }
+      addLightPanel(16, 12, '#ffffff', 4.6, [0, 11, 1.5])
+      addLightPanel(12, 3.2, '#f4f8ff', 4.2, [0, 9.2, 8.5])
+      addLightPanel(5.5, 13, '#fff1df', 3.8, [-11, 3.5, 5.5])
+      addLightPanel(4.8, 13, '#d4e9ff', 4.0, [11.5, 4.2, -3.5])
+      addLightPanel(14, 5.0, '#e3f1ff', 3.4, [0, 7.5, -11.5])
+      addLightPanel(24, 24, '#dbe4ee', 1.25, [0, -9, 0])
+      // 暗部黑旗：金属高反光产生强烈黑白金属边缘对比的关键！
+      addLightPanel(9, 6.5, '#070b11', 1.0, [-7.5, -1.5, -7.5])
+      addLightPanel(9, 6.5, '#070b11', 1.0, [7.5, -1.0, 7.5])
+      addLightPanel(12, 4.5, '#0a0f17', 1.0, [0, 1.5, 11.5])
+      const rt = pmrem.fromScene(env, 0.032)
+      pmrem.dispose()
+      return rt.texture
+    }
+    scene.environment = createSoftboxEnv(renderer)
+
+    const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.2, 140)
+    camera.position.set(-13.8, 6.6, 18.2)
+    const controls = new OrbitControls(camera, renderer.domElement)
+    controls.target.set(0, 5.2, 0)
+    controls.enableDamping = true
+    controls.dampingFactor = 0.08
+    controls.minDistance = 3.2
+    controls.maxDistance = 38
+    controls.maxPolarAngle = Math.PI - 0.05
+
+    // 亮白工业影棚三点布光 + 1024×1024 选择性柔和阴影
+    scene.add(new THREE.HemisphereLight(0xf8fbff, 0xcbd5e1, 0.58))
+    const keyLight = new THREE.DirectionalLight(0xfff8ee, 2.55)
+    keyLight.position.set(-11, 22, 16)
+    keyLight.castShadow = true
+    keyLight.shadow.mapSize.set(1024, 1024)
+    keyLight.shadow.camera.near = 4
+    keyLight.shadow.camera.far = 50
+    keyLight.shadow.camera.left = -10
+    keyLight.shadow.camera.right = 10
+    keyLight.shadow.camera.top = 14
+    keyLight.shadow.camera.bottom = -5
+    keyLight.shadow.bias = -0.0004
+    keyLight.shadow.normalBias = 0.03
+    scene.add(keyLight)
+
+    const rimLight = new THREE.DirectionalLight(0xd4e8ff, 2.1)
+    rimLight.position.set(14, 15, -15)
+    scene.add(rimLight)
+
+    const fillLight = new THREE.DirectionalLight(0xe8f1fc, 0.95)
+    fillLight.position.set(14, 8, 12)
+    scene.add(fillLight)
+
+    // =========================================================================
+    // 2. 双层清晰拓扑工业地面网格 + 精密双环刻度盘 + 接触阴影
+    // =========================================================================
+    function buildFloor() {
+      const grp = new THREE.Group()
+
+      const shadowCatcher = new THREE.Mesh(
+        new THREE.PlaneGeometry(36, 36),
+        new THREE.ShadowMaterial({ opacity: 0.18, depthWrite: false }),
+      )
+      shadowCatcher.rotation.x = -Math.PI / 2
+      shadowCatcher.receiveShadow = true
+      grp.add(shadowCatcher)
+
+      // 柔和地面 Contact Shadow
+      const sc = document.createElement('canvas')
+      sc.width = 256; sc.height = 256
+      const sctx = sc.getContext('2d')
+      const sg = sctx.createRadialGradient(128, 128, 12, 128, 128, 128)
+      sg.addColorStop(0, 'rgba(26,36,52,0.34)')
+      sg.addColorStop(0.5, 'rgba(30,41,59,0.14)')
+      sg.addColorStop(1, 'rgba(30,41,59,0)')
+      sctx.fillStyle = sg
+      sctx.fillRect(0, 0, 256, 256)
+      const contactShadow = new THREE.Mesh(
+        new THREE.PlaneGeometry(8.6, 8.6),
+        new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }),
+      )
+      contactShadow.rotation.x = -Math.PI / 2
+      contactShadow.position.y = 0.002
+      grp.add(contactShadow)
+
+      const makeGrid = (size, step, color, opacity, y) => {
+        const pts = []
+        const h = size / 2
+        for (let v = -h; v <= h + 1e-4; v += step) {
+          pts.push(-h, 0, v, h, 0, v, v, 0, -h, v, 0, h)
+        }
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
+        const lines = new THREE.LineSegments(
+          geo,
+          new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
+        )
+        lines.position.y = y
+        grp.add(lines)
+      }
+      makeGrid(40, 0.5, 0xcbd5e1, 0.25, 0.003) // 细分线
+      makeGrid(64, 2.0, 0x94a3b8, 0.35, 0.005) // 主刻度线
+
+      // 脚下双环精密刻度盘（细黑灰线条 + 12 颗古铜金刻度点）
+      const dialPts = []
+      const pushRing = (r, n) => {
+        for (let i = 0; i < n; i++) {
+          const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2
+          dialPts.push(Math.cos(a0) * r, 0, Math.sin(a0) * r, Math.cos(a1) * r, 0, Math.sin(a1) * r)
+        }
+      }
+      pushRing(3.85, 96); pushRing(4.55, 96); pushRing(4.62, 96)
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * Math.PI * 2
+        const r0 = i % 6 === 0 ? 3.85 : 4.38
+        dialPts.push(Math.cos(a) * r0, 0, Math.sin(a) * r0, Math.cos(a) * 4.55, 0, Math.sin(a) * 4.55)
+      }
+      const dialGeo = new THREE.BufferGeometry()
+      dialGeo.setAttribute('position', new THREE.Float32BufferAttribute(dialPts, 3))
+      const dialLines = new THREE.LineSegments(
+        dialGeo,
+        new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.55, depthWrite: false }),
+      )
+      dialLines.position.y = 0.008
+      grp.add(dialLines)
+
+      const dotGeo = new THREE.CircleGeometry(0.06, 10)
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0x9c7a3c, depthWrite: false })
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2
+        const d = new THREE.Mesh(dotGeo, dotMat)
+        d.rotation.x = -Math.PI / 2
+        d.position.set(Math.cos(a) * 4.74, 0.01, Math.sin(a) * 4.74)
+        grp.add(d)
+      }
+
+      scene.add(grp)
+      return contactShadow
+    }
+    const contactShadowMesh = buildFloor()
+
+    // =========================================================================
+    // 3. 真·重金属 PBR 材质系统（512×512 程序化拉丝金属 roughnessMap + bumpMap）
+    // =========================================================================
+    function createBrushedMetalMaps() {
+      const S = 512
+      const rc = document.createElement('canvas'); rc.width = rc.height = S
+      const bc = document.createElement('canvas'); bc.width = bc.height = S
+      const rCtx = rc.getContext('2d'), bCtx = bc.getContext('2d')
+      let seed = 48271
+      const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
+
+      rCtx.fillStyle = '#cdcdcd'; rCtx.fillRect(0, 0, S, S)
+      bCtx.fillStyle = '#808080'; bCtx.fillRect(0, 0, S, S)
+      for (let y = 0; y < S; y++) {
+        const rt = Math.round(186 + rand() * 44)
+        rCtx.fillStyle = `rgb(${rt},${rt},${rt})`; rCtx.fillRect(0, y, S, 1)
+        const bt = Math.round(118 + rand() * 20)
+        bCtx.fillStyle = `rgb(${bt},${bt},${bt})`; bCtx.fillRect(0, y, S, 1)
+      }
+      for (let i = 0; i < 620; i++) {
+        const x = rand() * S, y = rand() * S, len = 36 + rand() * 140, br = rand() > 0.5
+        rCtx.strokeStyle = br ? 'rgba(255,255,255,0.16)' : 'rgba(105,105,105,0.18)'
+        rCtx.lineWidth = 0.8; rCtx.beginPath(); rCtx.moveTo(x, y); rCtx.lineTo(x + len, y); rCtx.stroke()
+        bCtx.strokeStyle = br ? 'rgba(175,175,175,0.22)' : 'rgba(85,85,85,0.22)'
+        bCtx.lineWidth = 0.8; bCtx.beginPath(); bCtx.moveTo(x, y); bCtx.lineTo(x + len, y); bCtx.stroke()
+      }
+      for (let i = 0; i < 60; i++) {
+        const x = rand() * S, y = rand() * S, len = 18 + rand() * 55, ang = (rand() - 0.5) * 0.5
+        bCtx.strokeStyle = 'rgba(65,65,65,0.28)'; bCtx.lineWidth = 0.7
+        bCtx.beginPath(); bCtx.moveTo(x, y); bCtx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len); bCtx.stroke()
+      }
+      const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy())
+      const wrap = (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); t.anisotropy = aniso; return t }
+      return { roughnessMap: wrap(new THREE.CanvasTexture(rc)), bumpMap: wrap(new THREE.CanvasTexture(bc)) }
+    }
+    const { roughnessMap, bumpMap } = createBrushedMetalMaps()
+
+    const MAT = {
+      armorMain: new THREE.MeshStandardMaterial({
+        color: 0x2d3748, metalness: 0.82, roughness: 0.34,
+        roughnessMap, bumpMap, bumpScale: 0.015, envMapIntensity: 1.48,
+      }),
+      armorSec: new THREE.MeshStandardMaterial({
+        color: 0x3f4d62, metalness: 0.80, roughness: 0.32,
+        roughnessMap, bumpMap, bumpScale: 0.014, envMapIntensity: 1.45,
+      }),
+      innerSteel: new THREE.MeshStandardMaterial({
+        color: 0x1a202c, metalness: 0.92, roughness: 0.24,
+        roughnessMap, bumpMap, bumpScale: 0.015, envMapIntensity: 1.68,
+      }),
+      chrome: new THREE.MeshStandardMaterial({
+        color: 0xcfd8e3, metalness: 0.96, roughness: 0.16,
+        roughnessMap, bumpMap, bumpScale: 0.008, envMapIntensity: 1.82,
+      }),
+      bronze: new THREE.MeshStandardMaterial({
+        color: 0x9c7a3c, metalness: 0.88, roughness: 0.28,
+        roughnessMap, bumpMap, bumpScale: 0.012, envMapIntensity: 1.62,
+      }),
+      cinnabar: new THREE.MeshStandardMaterial({
+        color: 0x8b2626, metalness: 0.44, roughness: 0.42,
+        roughnessMap, bumpMap, bumpScale: 0.01, envMapIntensity: 1.18,
+      }),
+      copper: new THREE.MeshStandardMaterial({
+        color: 0x7c3224, metalness: 0.90, roughness: 0.26,
+        roughnessMap, bumpMap, bumpScale: 0.012, envMapIntensity: 1.55,
+      }),
+      cavity: new THREE.MeshStandardMaterial({ color: 0x111720, metalness: 0.72, roughness: 0.54 }),
+      coreGlow: new THREE.MeshStandardMaterial({
+        color: 0xfff6dd, emissive: 0xff8a1f, emissiveIntensity: 3.3, roughness: 0.1, toneMapped: false,
+      }),
+      visorGlow: new THREE.MeshStandardMaterial({
+        color: 0xfff0c8, emissive: 0xff9624, emissiveIntensity: 2.8, roughness: 0.14, toneMapped: false,
+      }),
+      bladeGlow: new THREE.MeshStandardMaterial({
+        color: 0xffe8c2, emissive: 0xff6414, emissiveIntensity: 2.9, roughness: 0.16, toneMapped: false,
+      }),
+      wingGlow: new THREE.MeshStandardMaterial({
+        color: 0xe0f4ff, emissive: 0x2da8f0, emissiveIntensity: 2.3, roughness: 0.16, toneMapped: false,
+      }),
+      opticalGlass: new THREE.MeshPhysicalMaterial({
+        color: 0xe6f2ff, metalness: 0.12, roughness: 0.05, clearcoat: 1.0, clearcoatRoughness: 0.04,
+        envMapIntensity: 2.3, transparent: true, opacity: 0.24, depthWrite: false,
+      }),
+      coreHalo: new THREE.MeshBasicMaterial({
+        color: 0xff942e, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false,
+      }),
+      bladeHalo: new THREE.MeshBasicMaterial({
+        color: 0xff7a1f, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      }),
+      jetOuter: new THREE.MeshBasicMaterial({
+        color: 0x38bdf8, transparent: true, opacity: 0.44, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      }),
+      jetCore: new THREE.MeshBasicMaterial({
+        color: 0xf0f9ff, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      }),
+    }
+
+    // 弧形刀气残影贴图与材质（零渲染期新建）
+    function createSlashMat() {
+      const W = 256, H = 64
+      const c = document.createElement('canvas'); c.width = W; c.height = H
+      const ctx = c.getContext('2d')
+      const img = ctx.createImageData(W, H)
+      for (let y = 0; y < H; y++) {
+        const v = y / (H - 1), rad = Math.pow(v, 1.7) * Math.sin(Math.min(1, v * 1.12) * Math.PI * 0.9)
+        for (let x = 0; x < W; x++) {
+          const u = x / (W - 1), along = Math.pow(u, 1.45) * (1 - Math.max(0, (u - 0.93) / 0.07))
+          const a = Math.max(0, Math.min(1, rad * along * 1.45)), hot = Math.pow(v * u, 2.0)
+          const idx = (y * W + x) * 4
+          img.data[idx] = 255; img.data[idx + 1] = Math.round(108 + hot * 140)
+          img.data[idx + 2] = Math.round(32 + hot * 165); img.data[idx + 3] = Math.round(a * 255)
+        }
+      }
+      ctx.putImageData(img, 0, 0)
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
+      return new THREE.MeshBasicMaterial({
+        map: tex, color: 0xff9a38, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      })
+    }
+    const slashTrailMat = createSlashMat()
+
+    // =========================================================================
+    // 4. 硬表面倒角建模工具 + 5 层纵深浑天仪涡轮核心 + 国风玄甲战神层级骨架
+    // =========================================================================
+    function bevelBox(w, h, d, bevel = 0.032) {
+      const b = Math.min(bevel, w * 0.24, h * 0.24, d * 0.34)
+      const hw = Math.max(0.005, (w - b * 2) / 2), hh = Math.max(0.005, (h - b * 2) / 2)
+      const s = new THREE.Shape()
+      s.moveTo(-hw, -hh); s.lineTo(hw, -hh); s.lineTo(hw, hh); s.lineTo(-hw, hh); s.closePath()
+      const g = new THREE.ExtrudeGeometry(s, { depth: Math.max(0.005, d - b * 2), bevelEnabled: true, bevelSize: b, bevelThickness: b, bevelSegments: 1 })
+      g.center()
+      return g
+    }
+    function bevelPoly(pts, depth, bevel = 0.024, center = true) {
+      const s = new THREE.Shape()
+      s.moveTo(pts[0][0], pts[0][1])
+      for (let i = 1; i < pts.length; i++) s.lineTo(pts[i][0], pts[i][1])
+      s.closePath()
+      const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1 })
+      if (center) g.center(); else g.translate(0, 0, -depth / 2)
+      return g
+    }
+    function makeSlashRibbon(rIn, rOut, arc, segs = 28) {
+      const pos = [], uvs = [], idx = []
+      for (let i = 0; i <= segs; i++) {
+        const u = i / segs, a = -arc * (1 - u), c = Math.cos(a), s = Math.sin(a), lift = Math.sin(u * Math.PI) * 0.22
+        pos.push(s * rIn, lift * 0.4, c * rIn); uvs.push(u, 0)
+        pos.push(s * rOut, lift, c * rOut); uvs.push(u, 1)
+      }
+      for (let i = 0; i < segs; i++) {
+        const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+      }
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+      g.setIndex(idx); g.computeVertexNormals()
+      return g
+    }
+    const addMesh = (parent, geo, mat, pos = [0,0,0], rot = [0,0,0], castShadow = false) => {
+      const m = new THREE.Mesh(geo, mat)
+      m.position.set(...pos); m.rotation.set(...rot); m.castShadow = castShadow
+      parent.add(m)
+      return m
+    }
+
+    // 共享复用几何池（减负稳 60FPS）
+    const SHARED = {
+      boltHex: new THREE.CylinderGeometry(0.042, 0.044, 0.075, 6),
+      boltHole: new THREE.CylinderGeometry(0.022, 0.022, 0.082, 6),
+      coilCyl: new THREE.CylinderGeometry(0.044, 0.044, 0.34, 8),
+      bladeFin: bevelBox(0.22, 0.052, 0.022, 0.004),
+      hydBarrel: new THREE.CylinderGeometry(0.078, 0.082, 0.85, 10),
+      hydRod: new THREE.CylinderGeometry(0.045, 0.045, 0.82, 10),
+      jetOuter: (() => { const g = new THREE.ConeGeometry(0.14, 1.35, 10, 1, true); g.translate(0, -0.675, 0); return g })(),
+      jetCore: (() => { const g = new THREE.ConeGeometry(0.06, 0.92, 8, 1, true); g.translate(0, -0.46, 0); return g })(),
+    }
+
+    // 构建层级骨骼树：root -> pelvis -> spine -> chest -> head/arms/wings, pelvis -> skirts/legs
+    const root = new THREE.Group(); scene.add(root)
+    const pelvis = new THREE.Group(); pelvis.position.set(0, 5.3, 0); root.add(pelvis)
+    const spine = new THREE.Group(); spine.position.set(0, 0.55, 0); pelvis.add(spine)
+    const chest = new THREE.Group(); chest.position.set(0, 0.9, 0); spine.add(chest)
+    const head = new THREE.Group(); head.position.set(0, 2.02, 0.02); chest.add(head)
+
+    // --- 骨盆与收窄脊柱液压腰 ---
+    addMesh(pelvis, bevelBox(1.88, 0.68, 1.18, 0.045), MAT.innerSteel, [0, -0.04, 0], [0,0,0], true)
+    addMesh(pelvis, bevelBox(0.76, 0.86, 0.72, 0.04), MAT.armorMain, [0, -0.1, 0.42], [0,0,0], true)
+    addMesh(pelvis, bevelBox(0.28, 0.18, 0.08, 0.015), MAT.bronze, [0, 0.14, 0.8])
+    addMesh(spine, new THREE.CylinderGeometry(0.45, 0.48, 1.35, 14), MAT.innerSteel, [0, 0.3, -0.05])
+    for (const [idx, vy] of [0.68, 0.34, 0.0].entries()) {
+      addMesh(spine, bevelBox(1.12 - idx * 0.08, 0.24, 0.52, 0.025), idx === 1 ? MAT.armorSec : MAT.innerSteel, [0, vy, 0.34], [0.08, 0, 0], true)
+    }
+    for (const side of [-1, 1]) {
+      addMesh(spine, SHARED.hydBarrel, MAT.bronze, [side * 0.74, 0.42, 0.38], [0, 0, side * 0.18])
+      addMesh(spine, SHARED.hydRod, MAT.chrome, [side * 0.66, 0.12, 0.4], [0, 0, side * 0.18])
+    }
+
+    // --- 四向独立可动战裙甲 ---
+    const skirtFront = new THREE.Group(); skirtFront.position.set(0, 0.18, 0.72); pelvis.add(skirtFront)
+    addMesh(skirtFront, bevelPoly([[-0.34, 0], [0.34, 0], [0.24, -1.08], [0, -1.24], [-0.24, -1.08]], 0.11, 0.022, false), MAT.armorMain, [0, 0, 0.08])
+    addMesh(skirtFront, bevelBox(0.12, 0.78, 0.06, 0.014), MAT.bronze, [0, -0.58, 0.16])
+
+    const skirtSideGeo = bevelPoly([[-0.46, 0], [0.46, 0], [0.58, -0.92], [0.22, -1.28], [-0.42, -1.16]], 0.12, 0.024, false)
+    const buildSideSkirt = (side) => {
+      const g = new THREE.Group(); g.position.set(side * 1.12, 0.2, 0.02); pelvis.add(g)
+      addMesh(g, skirtSideGeo, MAT.armorMain, [side * 0.12, 0, 0], [0, Math.PI / 2, side * -0.14])
+      addMesh(g, bevelBox(0.08, 0.09, 0.88, 0.015), MAT.bronze, [side * 0.2, -0.06, 0])
+      addMesh(g, bevelBox(0.08, 0.08, 0.82, 0.014), MAT.cinnabar, [side * 0.24, -0.68, 0])
+      return g
+    }
+    const skirtLeft = buildSideSkirt(-1)
+    const skirtRight = buildSideSkirt(1)
+    const skirtRear = new THREE.Group(); skirtRear.position.set(0, 0.18, -0.74); pelvis.add(skirtRear)
+    addMesh(skirtRear, bevelPoly([[-0.66, 0], [0.66, 0], [0.74, -0.98], [0, -1.18], [-0.74, -0.98]], 0.12, 0.024, false), MAT.innerSteel, [0, 0, -0.1], [-0.14, 0, 0])
+
+    // --- 重型暗钛钢胸腔 + 高领护颈 ---
+    addMesh(chest, bevelBox(2.96, 1.62, 1.56, 0.06), MAT.innerSteel, [0, 0.92, -0.04], [0,0,0], true)
+    addMesh(chest, bevelBox(1.16, 0.34, 0.52, 0.04), MAT.armorMain, [0, 1.88, 0.48], [0.3, 0, 0])
+    addMesh(chest, bevelBox(0.92, 0.07, 0.1, 0.014), MAT.bronze, [0, 2.04, 0.64], [0.3, 0, 0])
+    for (const side of [-1, 1]) {
+      addMesh(chest, bevelBox(1.15, 0.88, 0.52, 0.045), MAT.armorMain, [side * 1.04, 1.24, 0.72], [0.16, side * -0.24, side * 0.1], true)
+      addMesh(chest, bevelBox(1.02, 0.54, 0.44, 0.04), MAT.armorSec, [side * 0.96, 0.56, 0.68], [-0.12, side * -0.24, side * -0.08], true)
+      addMesh(chest, bevelBox(0.4, 0.14, 0.1, 0.02), MAT.cinnabar, [side * 1.18, 1.48, 0.92], [0.16, side * -0.24, side * 0.16])
+      addMesh(chest, bevelBox(0.16, 0.18, 0.12, 0.016), MAT.bronze, [side * 0.86, 1.44, 0.96], [0.16, side * -0.24, side * 0.1])
+      addMesh(chest, bevelBox(0.14, 0.52, 0.72, 0.028), MAT.armorMain, [side * 0.78, 2.04, -0.04], [0.06, 0, side * -0.22])
+    }
+
+    // =========================================================================
+    // 5 层纵深「重工浑天仪涡轮核心」（挂于 chest [0, 0.96, 0.96]）
+    // =========================================================================
+    const coreGrp = new THREE.Group(); coreGrp.position.set(0, 0.96, 0.98); chest.add(coreGrp)
+    // 第1层：八角厚重暗钛钢炉框 + 8 颗真实 3D 内六角螺栓
+    const octShape = new THREE.Shape()
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4 + Math.PI / 8
+      if (i === 0) octShape.moveTo(Math.cos(a) * 0.76, Math.sin(a) * 0.76)
+      else octShape.lineTo(Math.cos(a) * 0.76, Math.sin(a) * 0.76)
+    }
+    octShape.closePath()
+    const hole = new THREE.Path(); hole.absarc(0, 0, 0.52, 0, Math.PI * 2, true); octShape.holes.push(hole)
+    const shroudGeo = new THREE.ExtrudeGeometry(octShape, { depth: 0.14, bevelEnabled: true, bevelSize: 0.036, bevelThickness: 0.036, bevelSegments: 1 })
+    shroudGeo.center()
+    addMesh(coreGrp, shroudGeo, MAT.armorMain, [0, 0, 0.15])
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4, ca = a + Math.PI / 8
+      addMesh(coreGrp, bevelBox(0.14, 0.036, 0.045, 0.006), MAT.bronze, [Math.cos(a) * 0.635, Math.sin(a) * 0.635, 0.24], [0, 0, a + Math.PI / 2])
+      addMesh(coreGrp, SHARED.boltHex, MAT.chrome, [Math.cos(ca) * 0.665, Math.sin(ca) * 0.665, 0.235], [Math.PI / 2, 0, ca])
+      addMesh(coreGrp, SHARED.boltHole, MAT.cavity, [Math.cos(ca) * 0.665, Math.sin(ca) * 0.665, 0.24], [Math.PI / 2, 0, ca])
+    }
+    // 第2层：0.62 单位深凹暗色金属内壁 + 暗红紫铜电磁感应线圈环阵
+    const ductPts = [
+      new THREE.Vector2(0.24, -0.46), new THREE.Vector2(0.46, -0.44), new THREE.Vector2(0.51, -0.2),
+      new THREE.Vector2(0.55, 0.05), new THREE.Vector2(0.58, 0.18), new THREE.Vector2(0.72, 0.16), new THREE.Vector2(0.66, -0.46),
+    ]
+    const ductGeo = new THREE.LatheGeometry(ductPts, 28); ductGeo.rotateX(Math.PI / 2)
+    addMesh(coreGrp, ductGeo, MAT.cavity, [0, 0, 0.02])
+    addMesh(coreGrp, new THREE.TorusGeometry(0.485, 0.042, 10, 28), MAT.copper, [0, 0, -0.04])
+    addMesh(coreGrp, new THREE.TorusGeometry(0.455, 0.036, 8, 24), MAT.copper, [0, 0, -0.24])
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      addMesh(coreGrp, SHARED.coilCyl, MAT.copper, [Math.cos(a) * 0.47, Math.sin(a) * 0.47, -0.14], [Math.PI / 2, 0, 0])
+    }
+    // 第3层：16 片倾斜拉丝铬钢涡轮扇叶 + 双层反向立体旋转古铜金浑天仪环
+    const turbineGrp = new THREE.Group(); turbineGrp.position.set(0, 0, -0.18); coreGrp.add(turbineGrp)
+    addMesh(turbineGrp, new THREE.CylinderGeometry(0.15, 0.17, 0.12, 14), MAT.innerSteel, [0,0,0], [Math.PI / 2, 0, 0])
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2
+      addMesh(turbineGrp, SHARED.bladeFin, MAT.chrome, [Math.cos(a) * 0.295, Math.sin(a) * 0.295, 0], [0.58, 0, a])
+    }
+    const armillaryOuter = new THREE.Group(); armillaryOuter.position.set(0, 0, 0.05); coreGrp.add(armillaryOuter)
+    addMesh(armillaryOuter, new THREE.TorusGeometry(0.43, 0.026, 8, 28), MAT.bronze)
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2
+      addMesh(armillaryOuter, bevelBox(0.13, 0.044, 0.048, 0.006), MAT.bronze, [Math.cos(a) * 0.37, Math.sin(a) * 0.37, 0], [0, 0, a])
+    }
+    const armillaryInner = new THREE.Group(); armillaryInner.position.set(0, 0, -0.05); coreGrp.add(armillaryInner)
+    addMesh(armillaryInner, new THREE.TorusGeometry(0.32, 0.024, 8, 24), MAT.bronze)
+    addMesh(armillaryInner, new THREE.TorusGeometry(0.27, 0.018, 6, 22), MAT.bronze, [0,0,0], [0.68, 0.25, 0])
+    // 第4层：中心炽白-琥珀橙 3D 等离子球体 + 外层 AdditiveBlending 光晕壳
+    addMesh(coreGrp, new THREE.SphereGeometry(0.21, 18, 14), MAT.coreGlow, [0, 0, -0.26])
+    const coreHaloMesh = addMesh(coreGrp, new THREE.SphereGeometry(0.29, 14, 10), MAT.coreHalo, [0, 0, -0.26])
+    // 第5层：半透明高反光弧形光学防护罩（MeshPhysicalMaterial）
+    const glassGeo = new THREE.SphereGeometry(0.58, 24, 14, 0, Math.PI * 2, 0, 0.88)
+    glassGeo.rotateX(Math.PI / 2); glassGeo.translate(0, 0, -0.35)
+    addMesh(coreGrp, glassGeo, MAT.opticalGlass, [0, 0, 0.17])
+
+    // --- 战神双翎头部（带独立弹性随动双翎长天线） ---
+    addMesh(head, bevelBox(0.92, 0.72, 1.04, 0.06), MAT.armorMain, [0, 0.54, 0.02], [0,0,0], true)
+    addMesh(head, bevelBox(0.24, 0.28, 0.88, 0.03), MAT.armorSec, [0, 0.96, -0.02])
+    addMesh(head, bevelBox(0.06, 0.09, 0.72, 0.012), MAT.bronze, [0, 1.14, -0.08], [-0.08, 0, 0])
+    addMesh(head, bevelBox(0.42, 0.28, 0.16, 0.025), MAT.armorSec, [0, 0.38, 0.5], [0.14, 0, 0])
+    addMesh(head, bevelBox(0.16, 0.095, 0.14, 0.018), MAT.cinnabar, [0, 0.24, 0.5], [0.22, 0, 0])
+    addMesh(head, bevelBox(0.18, 0.2, 0.09, 0.018), MAT.bronze, [0, 0.78, 0.56], [-0.18, 0, 0])
+    for (const side of [-1, 1]) {
+      addMesh(head, bevelBox(0.24, 0.08, 0.05, 0.01), MAT.visorGlow, [side * 0.16, 0.54, 0.52], [0.06, side * 0.22, side * 0.14])
+      addMesh(head, bevelBox(0.32, 0.1, 0.16, 0.018), MAT.armorSec, [side * 0.22, 0.65, 0.51], [0.22, side * 0.24, side * 0.14])
+    }
+    const plumeGeo = bevelPoly([[0, 0], [0.22, 0.08], [1.18, 0.78], [1.96, 1.56], [1.82, 1.62], [1.04, 0.9], [0.12, 0.18]], 0.042, 0.008, false)
+    const plumeL = new THREE.Group(); plumeL.position.set(0, 0.8, 0.56); head.add(plumeL)
+    const plumeR = new THREE.Group(); plumeR.position.set(0, 0.8, 0.56); head.add(plumeR)
+    const pmL = addMesh(plumeL, plumeGeo, MAT.bronze, [0, 0, 0], [-0.12, -0.56, 0]); pmL.scale.x = -1
+    addMesh(plumeR, plumeGeo, MAT.bronze, [0, 0, 0], [-0.12, 0.56, 0])
+
+    // --- 背部承重架 + 四面精工暗钛钢「大将靠旗」推进翼 + 紧凑等离子喷口光束 ---
+    addMesh(chest, bevelBox(1.94, 2.02, 0.56, 0.045), MAT.innerSteel, [0, 1.0, -1.02])
+    const bannerMain = bevelPoly([[-0.11, 0], [0.14, 0], [0.24, 1.48], [0.27, 2.86], [0.04, 3.68], [-0.15, 3.05], [-0.19, 1.58]], 0.085, 0.02, false)
+    const bannerTrim = bevelPoly([[0.11, 0.06], [0.18, 0.06], [0.28, 1.48], [0.32, 2.88], [0.06, 3.74], [0.01, 3.58], [0.23, 2.82], [0.21, 1.48]], 0.105, 0.014, false)
+    const bannerSlot = bevelPoly([[-0.02, 0.48], [0.024, 0.48], [0.045, 2.68], [0.005, 3.12], [-0.032, 2.62]], 0.132, 0.005, false)
+    const makeBannerWing = (pos, scaleY, flipX) => {
+      const g = new THREE.Group(); g.position.set(...pos); chest.add(g)
+      const inner = new THREE.Group(); inner.scale.set(flipX ? -1 : 1, scaleY, 1); g.add(inner)
+      addMesh(inner, bannerMain, MAT.armorMain)
+      addMesh(inner, bannerTrim, MAT.bronze)
+      addMesh(inner, bannerSlot, MAT.wingGlow)
+      return g
+    }
+    const wingLOuter = makeBannerWing([-0.96, 1.82, -1.52], 1.0, false)
+    const wingLInner = makeBannerWing([-0.76, 1.32, -1.6], 0.84, false)
+    const wingROuter = makeBannerWing([0.96, 1.82, -1.52], 1.0, true)
+    const wingRInner = makeBannerWing([0.76, 1.32, -1.6], 0.84, true)
+
+    const thrusterJets = []
+    for (const side of [-1, 1]) {
+      addMesh(chest, bevelBox(0.92, 1.56, 0.92, 0.05), MAT.armorMain, [side * 0.98, 1.18, -1.48])
+      addMesh(chest, new THREE.CylinderGeometry(0.32, 0.46, 0.52, 16), MAT.innerSteel, [side * 0.98, 0.34, -1.72], [0.54, 0, 0])
+      const jg = new THREE.Group(); jg.position.set(side * 0.98, 0.14, -1.96); jg.rotation.set(Math.PI / 2 - 0.54, 0, 0); jg.visible = false
+      addMesh(jg, SHARED.jetOuter, MAT.jetOuter)
+      addMesh(jg, SHARED.jetCore, MAT.jetCore)
+      chest.add(jg); thrusterJets.push(jg)
+    }
+
+    // --- 三层明光铠叠片飞檐肩甲 + 双臂 + 2×高频唐横刀 + 12.6m 青龙偃月刀 ---
+    const eaveMidGeo = bevelPoly([[-0.65, -0.34], [0.76, -0.26], [1.14, 0.08], [0.74, 0.44], [-0.56, 0.36]], 0.18, 0.036)
+    const buildArm = (side) => {
+      const shPivot = new THREE.Group(); shPivot.position.set(side * 2.05, 1.42, 0); chest.add(shPivot)
+      const shArmor = new THREE.Group(); shPivot.add(shArmor)
+      addMesh(shArmor, bevelBox(1.18, 0.52, 1.36, 0.04), MAT.innerSteel, [side * 0.16, 0.42, 0], [0, 0, side * 0.22], true)
+      addMesh(shArmor, bevelBox(0.18, 0.68, 1.16, 0.03), MAT.cinnabar, [side * 0.68, 0.2, 0], [0, 0, side * -0.26])
+      const mF = addMesh(shArmor, eaveMidGeo, MAT.armorMain, [side * 0.36, 0.62, 0.5], [0.24, side * 0.2, side * 0.24], true); mF.scale.x = side
+      const mB = addMesh(shArmor, eaveMidGeo, MAT.armorMain, [side * 0.36, 0.62, -0.5], [-0.24, side * -0.2, side * 0.24], true); mB.scale.x = side
+      addMesh(shArmor, bevelBox(1.1, 0.16, 1.24, 0.03), MAT.armorSec, [side * 0.32, 1.06, 0], [0, 0, side * 0.26], true)
+      addMesh(shArmor, bevelBox(0.56, 0.1, 0.26, 0.018), MAT.bronze, [side * 0.76, 1.2, 0], [0, 0, side * 0.34])
+
+      const armJoint = new THREE.Group(); shPivot.add(armJoint)
+      addMesh(armJoint, bevelBox(0.84, 1.45, 0.9, 0.045), MAT.armorMain, [side * 0.18, -0.9, 0], [0, 0, side * 0.18], true)
+      addMesh(armJoint, new THREE.CylinderGeometry(0.32, 0.32, 0.72, 14), MAT.innerSteel, [side * 0.34, -1.8, 0], [0, 0, Math.PI / 2])
+
+      const elbowJoint = new THREE.Group(); elbowJoint.position.set(side * 0.34, -1.8, 0); armJoint.add(elbowJoint)
+      addMesh(elbowJoint, bevelBox(0.88, 1.62, 0.94, 0.045), MAT.armorMain, [side * 0.16, -0.84, 0.22], [-0.26, 0, side * 0.18], true)
+      addMesh(elbowJoint, bevelBox(0.76, 0.07, 0.82, 0.014), MAT.bronze, [side * 0.32, -1.66, 0.44], [-0.26, 0, side * 0.18])
+      addMesh(elbowJoint, bevelBox(0.46, 0.54, 0.56, 0.035), MAT.innerSteel, [side * 0.36, -1.98, 0.52], [-0.26, 0, side * 0.18])
+      return { shArmor, armJoint, elbowJoint }
+    }
+    const armL = buildArm(-1)
+    const armR = buildArm(1)
+
+    // 左臂 2× 高频唐横刀（总长 3.60 = 前臂 2 倍长 + 外层低透明刃光晕片 + 突刺残影）
+    const tangMount = new THREE.Group()
+    tangMount.position.set(-0.62, -0.86, 0.24)
+    tangMount.rotation.set(-0.26, 0, -0.18)
+    armL.elbowJoint.add(tangMount)
+    addMesh(tangMount, bevelBox(0.24, 1.38, 0.52, 0.028), MAT.innerSteel, [0, 0, 0])
+    const tangSlide = new THREE.Group(); tangSlide.position.set(-0.14, -0.58, 0); tangMount.add(tangSlide)
+    addMesh(tangSlide, bevelBox(0.14, 0.12, 0.44, 0.018), MAT.bronze, [0, 0.14, 0.04])
+    const tangSpineGeo = bevelPoly([[-0.06, 0.2], [0.08, 0.2], [0.08, -2.95], [-0.02, -3.52], [-0.06, -3.28]], 0.044, 0.01, false)
+    const tangEdgeGeo = bevelPoly([[0.072, 0.1], [0.165, 0.05], [0.155, -2.92], [-0.015, -3.62], [-0.055, -3.48], [0.072, -2.95]], 0.022, 0.006, false)
+    addMesh(tangSlide, tangSpineGeo, MAT.chrome, [0, 0.02, 0.02], [0, Math.PI / 2, 0])
+    addMesh(tangSlide, tangEdgeGeo, MAT.bladeGlow, [0, 0.02, 0.02], [0, Math.PI / 2, 0])
+    const tangHalo = addMesh(tangSlide, new THREE.PlaneGeometry(0.32, 3.65), MAT.bladeHalo, [0, -1.78, -0.1], [0, Math.PI / 2, 0])
+    const tangTrailMesh = addMesh(tangSlide, makeSlashRibbon(1.1, 3.6, Math.PI * 0.55, 18), slashTrailMat, [0, -1.8, 0.1], [0, 0, Math.PI / 2])
+    tangTrailMesh.visible = false
+
+    // 右手 12.6m 重装热能青龙偃月刀（支持持握 / 背负一键切换）
+    function createGuanDaoGroup() {
+      const g = new THREE.Group()
+      addMesh(g, new THREE.CylinderGeometry(0.135, 0.135, 7.8, 8), MAT.innerSteel, [0, 0, 0.25], [Math.PI / 2, 0, 0])
+      for (const gz of [-3.35, -1.65, -0.78, 0.78, 2.35, 3.8]) {
+        addMesh(g, new THREE.CylinderGeometry(0.17, 0.17, 0.18, 8), MAT.bronze, [0, 0, gz], [Math.PI / 2, 0, 0])
+      }
+      for (const rz of [-0.5, -0.18, 0.18, 0.5]) {
+        addMesh(g, new THREE.CylinderGeometry(0.155, 0.155, 0.14, 10), MAT.cinnabar, [0, 0, rz], [Math.PI / 2, 0, 0])
+      }
+      addMesh(g, new THREE.CylinderGeometry(0.032, 0.165, 0.62, 8), MAT.bronze, [0, 0, -3.9], [-Math.PI / 2, 0, 0])
+      addMesh(g, bevelBox(0.38, 0.44, 0.68, 0.03), MAT.bronze, [0, -0.04, 4.46])
+      const gdSpine = bevelPoly([[0, -0.14], [1.1, -0.14], [1.65, -0.26], [1.92, -0.46], [2.12, -0.24], [2.95, -0.12], [3.48, 0.24], [2.75, 0.62], [1.5, 0.56], [0.52, 0.36], [0, 0.26]], 0.11, 0.024, false)
+      const gdEdge = bevelPoly([[0.42, 0.32], [1.48, 0.52], [2.72, 0.58], [3.42, 0.22], [3.68, 0.16], [3.56, 0.44], [2.88, 0.84], [1.56, 0.8], [0.44, 0.52]], 0.036, 0.008, false)
+      const spM = addMesh(g, gdSpine, MAT.armorMain, [0, 0.06, 4.74], [0, -Math.PI / 2, 0]); spM.scale.y = -1.06
+      const edM = addMesh(g, gdEdge, MAT.bladeGlow, [0, 0.06, 4.74], [0, -Math.PI / 2, 0]); edM.scale.y = -1.06
+      addMesh(g, bevelBox(0.16, 0.19, 2.35, 0.02), MAT.bronze, [0, 0.04, 6.02])
+      addMesh(g, new THREE.PlaneGeometry(3.45, 0.56), MAT.bladeHalo, [0, -0.62, 6.58], [0, Math.PI / 2, 0])
+      return g
+    }
+    const rightWeaponPivot = new THREE.Group(); rightWeaponPivot.position.set(0.38, -2.06, 0.56); armR.elbowJoint.add(rightWeaponPivot)
+    const guanDaoHand = createGuanDaoGroup(); rightWeaponPivot.add(guanDaoHand)
+    const guanDaoTrailGrp = new THREE.Group(); guanDaoTrailGrp.visible = false; rightWeaponPivot.add(guanDaoTrailGrp)
+    addMesh(guanDaoTrailGrp, makeSlashRibbon(4.6, 8.6, Math.PI * 0.96, 30), slashTrailMat)
+
+    const guanDaoBack = new THREE.Group()
+    guanDaoBack.position.set(-0.78, -2.2, -2.55); guanDaoBack.rotation.set(0.04, 0, -0.66); guanDaoBack.visible = false
+    const backInner = new THREE.Group(); backInner.rotation.x = -Math.PI / 2; backInner.add(createGuanDaoGroup())
+    guanDaoBack.add(backInner); chest.add(guanDaoBack)
+
+    // --- 双下肢（占总高 54%、攻城膝盾、宽大重钢战靴） ---
+    const buildLeg = (side) => {
+      const hip = new THREE.Group(); hip.position.set(side * 0.78, 0, 0); pelvis.add(hip)
+      addMesh(hip, bevelBox(1.16, 1.92, 1.24, 0.055), MAT.armorMain, [side * 0.11, -1.0, 0.02], [0, 0, side * 0.11], true)
+      const knee = new THREE.Group(); knee.position.set(side * 0.23, -1.99, 0); hip.add(knee)
+      addMesh(knee, new THREE.CylinderGeometry(0.42, 0.42, 1.12, 14), MAT.innerSteel, [0, 0, 0], [0, 0, Math.PI / 2])
+      addMesh(knee, bevelBox(0.92, 1.04, 0.54, 0.045), MAT.armorSec, [0, 0.12, 0.58], [-0.14, side * 0.08, 0], true)
+      addMesh(knee, bevelBox(0.34, 0.14, 0.12, 0.018), MAT.cinnabar, [side * 0.03, 0.44, 0.76], [-0.14, side * 0.08, 0])
+      addMesh(knee, bevelBox(0.42, 0.055, 0.14, 0.012), MAT.bronze, [side * 0.03, 0.32, 0.78], [-0.14, side * 0.08, 0])
+      addMesh(knee, bevelBox(1.18, 2.48, 1.26, 0.055), MAT.armorMain, [side * 0.14, -1.28, 0], [0, 0, side * 0.11], true)
+      addMesh(knee, bevelBox(0.76, 1.85, 0.28, 0.04), MAT.armorSec, [side * 0.14, -1.26, 0.56], [0.05, side * 0.08, side * 0.11])
+      const ankle = new THREE.Group(); ankle.position.set(side * 0.29, -2.58, 0); knee.add(ankle)
+      addMesh(ankle, bevelBox(1.14, 0.54, 1.26, 0.045), MAT.innerSteel, [0, -0.45, 0.02], [0, side * 0.12, 0])
+      addMesh(ankle, bevelBox(0.94, 0.34, 0.96, 0.04), MAT.armorMain, [0, -0.55, 0.74], [0, side * 0.12, 0])
+      addMesh(ankle, bevelBox(0.18, 0.08, 0.44, 0.014), MAT.bronze, [0, -0.38, 0.84], [0.4, side * 0.12, 0])
+      addMesh(ankle, bevelBox(0.98, 0.34, 0.62, 0.038), MAT.armorMain, [0, -0.55, -0.56], [0, side * 0.12, 0])
+      return { hip, knee, ankle }
+    }
+    const legL = buildLeg(-1)
+    const legR = buildLeg(1)
+
+    // =========================================================================
+    // 5. 流体级中国武术动力学状态机（临界阻尼弹簧 SmoothDamp + 脚→腰→胸→手延迟传导 + 二次随动）
+    // =========================================================================
+    const ZERO = {
+      pelvisX: 0, pelvisY: 0, pelvisZ: 0, pelvisRx: 0, pelvisRy: 0, pelvisRz: 0,
+      spineRx: 0, spineRy: 0, chestRx: 0, chestRy: 0, headRx: 0,
+      armLRx: 0, armLRy: 0, armLRz: 0, elbowLRx: 0,
+      armRRx: 0, armRRy: 0, armRRz: 0, elbowRRx: 0, wristRRx: -0.92, wristRRy: 0.46, wristRRz: 1.35,
+      hipLRx: 0, hipLRz: 0, kneeLRx: 0, ankleLRx: 0,
+      hipRRx: 0, hipRRz: 0, kneeRRx: 0, ankleRRx: 0,
+      wingSpread: 0.16, wingPower: 0.14, gdTrail: 0, tangTrail: 0, flash: 0, shake: 0,
+    }
+    const KEYS = Object.keys(ZERO)
+    const CHAIN = {
+      pelvisX: 'lower', pelvisY: 'lower', pelvisZ: 'lower', pelvisRx: 'lower', pelvisRy: 'lower', pelvisRz: 'lower',
+      hipLRx: 'lower', hipLRz: 'lower', kneeLRx: 'lower', ankleLRx: 'lower',
+      hipRRx: 'lower', hipRRz: 'lower', kneeRRx: 'lower', ankleRRx: 'lower',
+      spineRx: 'waist', spineRy: 'waist',
+      chestRx: 'chest', chestRy: 'chest', headRx: 'chest', wingSpread: 'chest', wingPower: 'chest',
+      armLRx: 'weapon', armLRy: 'weapon', armLRz: 'weapon', elbowLRx: 'weapon',
+      armRRx: 'weapon', armRRy: 'weapon', armRRz: 'weapon', elbowRRx: 'weapon', wristRRx: 'weapon', wristRRy: 'weapon', wristRRz: 'weapon',
+      gdTrail: 'fx', tangTrail: 'fx', flash: 'fx', shake: 'fx',
+    }
+    const LAG = { lower: 0.0, waist: 0.14, chest: 0.28, weapon: 0.38, fx: 0.38 }
+    const SPRING = {
+      lower: [13.5, 0.92], waist: [15.0, 0.86], chest: [15.5, 0.84], weapon: [18.5, 0.78], fx: [24.0, 0.96],
+    }
+
+    const STANCE = {
+      pelvisY: -0.34, pelvisZ: 0.12, pelvisRy: 0.28, spineRx: 0.05, spineRy: 0.14, chestRx: 0.04, headRx: 0.04,
+      hipLRx: -0.36, hipLRz: -0.05, kneeLRx: 0.62, ankleLRx: -0.26, hipRRx: 0.16, hipRRz: 0.09, kneeRRx: 0.24, ankleRRx: -0.4,
+      armLRx: -0.74, armLRy: 0.46, armLRz: 0.24, elbowLRx: -1.08,
+      armRRx: -0.22, armRRy: -0.14, armRRz: 0.3, elbowRRx: -0.56, wristRRx: -0.18, wristRRy: 0.72, wristRRz: 1.35,
+      wingSpread: 0.26, wingPower: 0.18,
+    }
+    const ACTIONS = {
+      salute: [
+        { t: 0.0, p: { pelvisY: -0.16, hipLRx: -0.18, kneeLRx: 0.36, ankleLRx: -0.18, hipRRx: -0.18, kneeRRx: 0.36, ankleRRx: -0.18, armLRx: -0.3, armLRz: -0.2, elbowLRx: -0.42, armRRx: -0.3, armRRz: 0.2, elbowRRx: -0.42, wingSpread: 0.14 } },
+        { t: 0.35, p: { pelvisY: -0.36, spineRx: 0.06, hipLRx: -0.32, hipLRz: 0.06, kneeLRx: 0.64, ankleLRx: -0.32, hipRRx: -0.32, hipRRz: -0.06, kneeRRx: 0.64, ankleRRx: -0.32, armLRx: -0.46, armLRz: -0.32, elbowLRx: -0.68, armRRx: -0.46, armRRz: 0.32, elbowRRx: -0.68, wingSpread: 0.22 } },
+        { t: 0.85, p: { pelvisY: -0.28, spineRx: 0.08, headRx: 0.16, hipLRx: -0.26, hipLRz: 0.07, kneeLRx: 0.52, ankleLRx: -0.26, hipRRx: -0.26, hipRRz: -0.07, kneeRRx: 0.52, ankleRRx: -0.26, armLRx: -0.94, armLRy: 0.42, armLRz: 0.58, elbowLRx: -1.18, armRRx: -0.94, armRRy: -0.42, armRRz: -0.58, elbowRRx: -1.18, wingSpread: 0.54, wingPower: 0.52, flash: 0.25 } },
+        { t: 2.95, p: { pelvisY: -0.26, spineRx: 0.07, headRx: 0.14, hipLRx: -0.25, hipLRz: 0.07, kneeLRx: 0.5, ankleLRx: -0.25, hipRRx: -0.25, hipRRz: -0.07, kneeRRx: 0.5, ankleRRx: -0.25, armLRx: -0.94, armLRy: 0.42, armLRz: 0.58, elbowLRx: -1.18, armRRx: -0.94, armRRy: -0.42, armRRz: -0.58, elbowRRx: -1.18, wingSpread: 0.48, wingPower: 0.35 } },
+        { t: 4.1, p: { pelvisY: -0.16, hipLRx: -0.18, kneeLRx: 0.36, ankleLRx: -0.18, hipRRx: -0.18, kneeRRx: 0.36, ankleRRx: -0.18, armLRx: -0.3, armLRz: -0.2, elbowLRx: -0.42, armRRx: -0.3, armRRz: 0.2, elbowRRx: -0.42, wingSpread: 0.14 } },
+      ],
+      thrust: [
+        { t: 0.0, p: { ...STANCE } },
+        { t: 0.55, p: { pelvisY: -0.64, pelvisZ: -0.32, pelvisRy: -0.52, spineRx: 0.14, spineRy: -0.38, chestRy: -0.18, hipLRx: -0.48, hipLRz: -0.08, kneeLRx: 0.88, ankleLRx: -0.4, hipRRx: -0.36, hipRRz: 0.1, kneeRRx: 0.72, ankleRRx: -0.36, armLRx: 0.44, armLRy: -0.2, armLRz: -0.22, elbowLRx: -1.34, armRRx: -0.32, armRRz: 0.36, elbowRRx: -0.7, wristRRx: -0.22, wristRRy: 0.68, wristRRz: 1.35, wingSpread: 0.42, wingPower: 0.55 } },
+        { t: 1.02, p: { pelvisY: -0.58, pelvisZ: 0.92, pelvisRy: 0.58, spineRx: 0.16, spineRy: 0.36, chestRy: 0.16, hipLRx: -0.66, hipLRz: -0.06, kneeLRx: 0.96, ankleLRx: -0.3, hipRRx: 0.36, hipRRz: 0.12, kneeRRx: 0.18, ankleRRx: -0.54, armLRx: -1.36, armLRy: -0.08, armLRz: -0.1, elbowLRx: 0.14, armRRx: 0.36, armRRz: 0.34, elbowRRx: -0.48, wristRRx: -0.72, wristRRy: 0.72, wristRRz: 1.35, wingSpread: 0.96, wingPower: 1.0, tangTrail: 0.92, flash: 0.9, shake: 0.14 } },
+        { t: 2.9, p: { pelvisY: -0.56, pelvisZ: 0.86, pelvisRy: 0.54, spineRx: 0.14, spineRy: 0.32, chestRy: 0.12, hipLRx: -0.62, hipLRz: -0.06, kneeLRx: 0.92, ankleLRx: -0.3, hipRRx: 0.32, hipRRz: 0.12, kneeRRx: 0.18, ankleRRx: -0.5, armLRx: -1.32, armLRy: -0.08, armLRz: -0.1, elbowLRx: 0.12, armRRx: 0.3, armRRz: 0.32, elbowRRx: -0.46, wristRRx: -0.68, wristRRy: 0.7, wristRRz: 1.35, wingSpread: 0.82, wingPower: 0.55 } },
+        { t: 4.1, p: { ...STANCE } },
+      ],
+      cleave: [
+        { t: 0.0, p: { ...STANCE } },
+        { t: 0.42, p: { pelvisY: -0.68, pelvisZ: -0.25, pelvisRy: -0.45, spineRx: 0.12, spineRy: -0.26, hipLRx: -0.52, hipLRz: -0.08, kneeLRx: 0.96, ankleLRx: -0.44, hipRRx: -0.42, hipRRz: 0.1, kneeRRx: 0.82, ankleRRx: -0.4, armLRx: -0.78, armLRz: 0.28, elbowLRx: -1.0, armRRx: -0.52, armRRz: 0.45, elbowRRx: -0.72, wristRRx: -0.28, wristRRy: 0.52, wristRRz: 0.45, wingSpread: 0.58, wingPower: 0.72 } },
+        { t: 1.05, p: { pelvisY: 0.78, pelvisZ: 0.18, pelvisRy: -0.65, spineRx: -0.22, spineRy: -0.28, chestRx: -0.16, headRx: -0.08, hipLRx: -0.48, hipLRz: -0.1, kneeLRx: 0.88, ankleLRx: 0.24, hipRRx: 0.22, hipRRz: 0.12, kneeRRx: 0.42, ankleRRx: 0.26, armLRx: -0.68, armLRz: -0.42, elbowLRx: -0.62, armRRx: -2.44, armRRy: 0.08, armRRz: -0.08, elbowRRx: -0.36, wristRRx: 0.34, wristRRy: 0.06, wristRRz: 0.0, wingSpread: 1.0, wingPower: 1.0 } },
+        { t: 1.48, p: { pelvisY: -0.78, pelvisZ: 0.68, pelvisRy: 0.42, spineRx: 0.26, spineRy: 0.26, chestRx: 0.14, headRx: 0.08, hipLRx: -0.68, hipLRz: -0.08, kneeLRx: 1.08, ankleLRx: -0.4, hipRRx: 0.22, hipRRz: 0.12, kneeRRx: 0.44, ankleRRx: -0.66, armLRx: 0.26, armLRz: -0.44, elbowLRx: -0.48, armRRx: -0.74, armRRy: -0.1, armRRz: -0.16, elbowRRx: -0.14, wristRRx: 1.06, wristRRy: 0.06, wristRRz: 0.0, wingSpread: 1.0, wingPower: 1.0, gdTrail: 1.0, flash: 1.0, shake: 0.22 } },
+        { t: 3.35, p: { pelvisY: -0.72, pelvisZ: 0.62, pelvisRy: 0.38, spineRx: 0.22, spineRy: 0.22, chestRx: 0.12, headRx: 0.06, hipLRx: -0.64, hipLRz: -0.08, kneeLRx: 1.02, ankleLRx: -0.38, hipRRx: 0.2, hipRRz: 0.12, kneeRRx: 0.42, ankleRRx: -0.62, armLRx: 0.22, armLRz: -0.4, elbowLRx: -0.5, armRRx: -0.76, armRRy: -0.1, armRRz: -0.16, elbowRRx: -0.14, wristRRx: 1.02, wristRRy: 0.06, wristRRz: 0.0, wingSpread: 0.82, wingPower: 0.48 } },
+        { t: 4.5, p: { ...STANCE } },
+      ],
+    }
+
+    const pose = { ...ZERO, ...STANCE }
+    const target = { ...ZERO, ...STANCE }
+    const vel = Object.fromEntries(KEYS.map((k) => [k, 0]))
+    const sec = { plumePitch: 0, plumeSway: 0, wingPitch: 0, wingSpread: 0, skF: 0, skL: 0, skR: 0, skB: 0 }
+    const secV = { ...sec }
+
+    let currentAction = 'stance', actionTime = 0
+    let tangDeployed = true, guanDaoInHand = true, wingsOpen = false
+    let tangDeployLerp = 1.0, wingSpreadLerp = 0.26
+
+    // =========================================================================
+    // 6. 干净可折叠现代 UI 交互绑定 + 平滑云台机位
+    // =========================================================================
+    const CAM_PRESETS = {
+      front45: { pos: [-13.8, 6.6, 18.2], target: [0, 5.2, 0] },
+      core: { pos: [1.55, 7.75, 5.6], target: [0, 7.65, 0.9] },
+      head: { pos: [2.2, 10.0, 5.4], target: [0, 9.6, 0.05] },
+      weapon: { pos: [-7.6, 5.6, 9.8], target: [-0.2, 4.9, 1.0] },
+      rear: { pos: [0, 6.0, -23.0], target: [0, 5.5, 0] },
+    }
+    const camGoal = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() }
+    const goCamera = (key) => {
+      const p = CAM_PRESETS[key]
+      if (!p) return
+      camGoal.pos.set(...p.pos); camGoal.target.set(...p.target); camGoal.active = true
+      document.querySelectorAll('.part-card').forEach((b) => b.classList.toggle('active', b.dataset.cam === key))
+    }
+    controls.addEventListener('start', () => { camGoal.active = false })
+
+    // 面板折叠 / 展开
+    const inspectorEl = document.getElementById('inspector')
+    const expandTabEl = document.getElementById('expand-tab')
+    document.getElementById('collapse-btn').onclick = () => {
+      inspectorEl.classList.add('collapsed'); expandTabEl.classList.add('visible')
+    }
+    expandTabEl.onclick = () => {
+      inspectorEl.classList.remove('collapsed'); expandTabEl.classList.remove('visible')
+    }
+
+    const ACTION_COPY = {
+      stance: ['① 沉稳弓步戒备式', '低重心弓步待机，自然呼吸、5 层浑天仪核心高速运转，双翎与靠旗弹性随动。'],
+      salute: ['② 抱拳礼', '沉胯并步 → 腰胸收敛 → 双臂合掌发劲一顿，青龙刀自动背负，四翼微展致意。'],
+      thrust: ['③ 垫步唐刃突刺', '脚到梢动力链延迟传导：沉胯 → 扭腰蓄力 → 胸肩前甩 → 垫步瞬间出鞘 2× 唐横刀突刺！'],
+      cleave: ['④ 旋身力劈华山', '沉胯跃起旋身、高举 12.6m 青龙偃月刀过顶 + 四翼怒展 → 雷霆下劈急停带弧形残影！'],
+    }
+    const descEl = document.getElementById('action-desc')
+    const btnTang = document.getElementById('btn-tang')
+    const btnGd = document.getElementById('btn-guandao')
+    const btnWings = document.getElementById('btn-wings')
+    const syncWeaponBtns = () => {
+      btnTang.textContent = tangDeployed ? '唐刃·出鞘' : '唐刃·收纳'
+      btnTang.classList.toggle('cinnabar', tangDeployed)
+      btnGd.textContent = guanDaoInHand ? '青龙·持握' : '青龙·背负'
+      btnGd.classList.toggle('bronze', guanDaoInHand)
+      btnWings.classList.toggle('bronze', wingsOpen)
+    }
+
+    document.querySelectorAll('[data-act]').forEach((btn) => {
+      btn.onclick = () => {
+        currentAction = btn.dataset.act
+        actionTime = 0
+        document.querySelectorAll('[data-act]').forEach((b) => b.classList.toggle('active', b === btn))
+        const [title, text] = ACTION_COPY[currentAction]
+        descEl.innerHTML = `<b>${title}</b>${text}`
+        if (currentAction === 'salute') guanDaoInHand = false
+        else guanDaoInHand = true
+        if (currentAction === 'thrust') tangDeployed = true
+        syncWeaponBtns()
+      }
+    })
+    document.querySelectorAll('.part-card').forEach((c) => { c.onclick = () => goCamera(c.dataset.cam) })
+    btnTang.onclick = () => { tangDeployed = !tangDeployed; syncWeaponBtns() }
+    btnGd.onclick = () => { guanDaoInHand = !guanDaoInHand; syncWeaponBtns() }
+    btnWings.onclick = () => { wingsOpen = !wingsOpen; syncWeaponBtns() }
+    document.getElementById('btn-core').onclick = () => goCamera('core')
+    document.getElementById('btn-reset').onclick = () => {
+      currentAction = 'stance'; actionTime = 0; tangDeployed = true; guanDaoInHand = true; wingsOpen = false
+      document.querySelectorAll('[data-act]').forEach((b) => b.classList.toggle('active', b.dataset.act === 'stance'))
+      descEl.innerHTML = `<b>${ACTION_COPY.stance[0]}</b>${ACTION_COPY.stance[1]}`
+      syncWeaponBtns(); goCamera('front45')
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight
+      camera.updateProjectionMatrix()
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+      renderer.setSize(window.innerWidth, window.innerHeight)
+    })
+
+    // =========================================================================
+    // 7. 60FPS 主渲染循环（严格平滑 deltaTime <= 0.05s + 零对象分配）
+    // =========================================================================
+    const fpsEl = document.getElementById('fps-val')
+    const msEl = document.getElementById('ms-val')
+    const shakePrev = new THREE.Vector3()
+    let prevNow = performance.now(), worldTime = 0, fpsFrames = 0, fpsElapsed = 0
+
+    function sampleStage(stages, t, key) {
+      const dur = stages[stages.length - 1].t
+      const cyc = ((t % dur) + dur) % dur
+      let idx = 0
+      for (let i = 0; i < stages.length - 1; i++) {
+        if (cyc >= stages[i].t && cyc <= stages[i + 1].t) { idx = i; break }
+      }
+      const s0 = stages[idx], s1 = stages[Math.min(idx + 1, stages.length - 1)]
+      const u = Math.max(0, Math.min(1, (cyc - s0.t) / Math.max(1e-4, s1.t - s0.t)))
+      const k = u * u * (3 - 2 * u)
+      const v0 = s0.p[key] ?? ZERO[key], v1 = s1.p[key] ?? ZERO[key]
+      return v0 + (v1 - v0) * k
+    }
+
+    function stepSpring(key, val, dt, targetVal, omega, zeta) {
+      const acc = omega * omega * (targetVal - val) - 2 * zeta * omega * secV[key]
+      secV[key] += acc * dt
+      sec[key] = val + secV[key] * dt
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate)
+      const rawDt = Math.max(1e-4, (now - prevNow) / 1000)
+      prevNow = now
+      const dt = Math.min(rawDt, 0.05) // 严格限幅 0.05s 防切屏跳变
+      worldTime += dt
+
+      // 实时 FPS 遥测
+      fpsFrames++; fpsElapsed += rawDt
+      if (fpsElapsed >= 0.4) {
+        fpsEl.textContent = `${Math.round(fpsFrames / fpsElapsed)} FPS`
+        msEl.textContent = `${((fpsElapsed / fpsFrames) * 1000).toFixed(1)} ms`
+        fpsFrames = 0; fpsElapsed = 0
+      }
+
+      if (shakePrev.lengthSq() > 0) { camera.position.sub(shakePrev); shakePrev.set(0, 0, 0) }
+      if (camGoal.active) {
+        const ca = 1 - Math.exp(-7 * dt)
+        camera.position.lerp(camGoal.pos, ca)
+        controls.target.lerp(camGoal.target, ca)
+        if (camera.position.distanceTo(camGoal.pos) < 0.04) camGoal.active = false
+      }
+      controls.update()
+
+      // 1) 目标姿态采样（脚→腰→胸→手分时延迟传导）
+      if (currentAction === 'stance') {
+        Object.assign(target, ZERO, STANCE)
+        const b1 = Math.sin(worldTime * 1.65), b2 = Math.sin(worldTime * 1.65 - 0.55)
+        target.pelvisY += b1 * 0.042; target.spineRx += b1 * 0.018; target.chestRx += b2 * 0.02
+        target.armLRx += b2 * 0.026; target.armRRx -= b2 * 0.022; target.wingSpread = 0.26 + b2 * 0.04
+      } else {
+        actionTime += dt
+        const stages = ACTIONS[currentAction]
+        for (const k of KEYS) {
+          target[k] = sampleStage(stages, Math.max(0, actionTime - LAG[CHAIN[k]]), k)
+        }
+        const b = Math.sin(worldTime * 2.0) * 0.015
+        target.chestRx += b; target.pelvisY += b * 0.5
+      }
+
+      // 2) 临界阻尼弹簧 SmoothDamp 插值
+      for (const k of KEYS) {
+        const [w, z] = SPRING[CHAIN[k]]
+        const acc = w * w * (target[k] - pose[k]) - 2 * z * w * vel[k]
+        vel[k] += acc * dt
+        pose[k] += vel[k] * dt
+      }
+
+      // 3) 二次随动弹簧（双翎天线、四片推进翼、四向战裙弹性滞后晃动）
+      const yawV = vel.pelvisRy + vel.spineRy + vel.chestRy
+      const pitchV = vel.spineRx + vel.chestRx
+      stepSpring('plumePitch', sec.plumePitch, dt, Math.max(-0.28, Math.min(0.28, -vel.pelvisY * 0.06 + vel.pelvisZ * 0.08 + pitchV * 0.14)) + Math.sin(worldTime * 2.1 - 0.8) * 0.025, 10.5, 0.46)
+      stepSpring('plumeSway', sec.plumeSway, dt, Math.max(-0.3, Math.min(0.3, -yawV * 0.12)), 9.5, 0.44)
+      stepSpring('wingPitch', sec.wingPitch, dt, Math.max(-0.24, Math.min(0.24, -vel.pelvisY * 0.055 + vel.pelvisZ * 0.065)), 8.8, 0.52)
+      stepSpring('wingSpread', sec.wingSpread, dt, Math.max(-0.16, Math.min(0.22, Math.abs(yawV) * 0.06 - vel.pelvisY * 0.03)), 8.2, 0.55)
+      stepSpring('skF', sec.skF, dt, Math.max(-0.2, Math.min(0.25, -vel.pelvisZ * 0.055 - vel.pelvisY * 0.04)), 11.0, 0.56)
+      stepSpring('skL', sec.skL, dt, Math.max(-0.22, Math.min(0.22, -vel.hipLRx * 0.06 - vel.pelvisY * 0.045)), 10.5, 0.56)
+      stepSpring('skR', sec.skR, dt, Math.max(-0.22, Math.min(0.22, -vel.hipRRx * 0.06 - vel.pelvisY * 0.045)), 10.5, 0.56)
+      stepSpring('skB', sec.skB, dt, Math.max(-0.2, Math.min(0.25, vel.pelvisZ * 0.065 - vel.pelvisY * 0.04)), 10.8, 0.56)
+
+      // 4) 应用层级骨骼姿态
+      pelvis.position.set(pose.pelvisX, 5.3 + pose.pelvisY, pose.pelvisZ)
+      pelvis.rotation.set(pose.pelvisRx, pose.pelvisRy, pose.pelvisRz)
+      spine.rotation.set(pose.spineRx, pose.spineRy, 0)
+      chest.rotation.set(pose.chestRx, pose.chestRy, 0)
+      head.rotation.set(pose.headRx, Math.max(-1.05, Math.min(1.05, -(pose.pelvisRy + pose.spineRy + pose.chestRy) * 0.86)), 0)
+      plumeL.rotation.set(sec.plumePitch, sec.plumeSway, sec.plumePitch * 0.35)
+      plumeR.rotation.set(sec.plumePitch, sec.plumeSway, -sec.plumePitch * 0.35)
+
+      armL.shArmor.rotation.set(pose.armLRx * 0.42, pose.armLRy * 0.35, pose.armLRz * 0.48)
+      armR.shArmor.rotation.set(pose.armRRx * 0.42, pose.armRRy * 0.35, pose.armRRz * 0.48)
+      armL.armJoint.rotation.set(pose.armLRx, pose.armLRy, pose.armLRz)
+      armR.armJoint.rotation.set(pose.armRRx, pose.armRRy, pose.armRRz)
+      armL.elbowJoint.rotation.set(pose.elbowLRx, 0, 0)
+      armR.elbowJoint.rotation.set(pose.elbowRRx, 0, 0)
+      rightWeaponPivot.rotation.set(pose.wristRRx, pose.wristRRy, pose.wristRRz)
+
+      legL.hip.rotation.set(pose.hipLRx, 0, pose.hipLRz); legL.knee.rotation.set(pose.kneeLRx, 0, 0); legL.ankle.rotation.set(pose.ankleLRx, 0, 0)
+      legR.hip.rotation.set(pose.hipRRx, 0, pose.hipRRz); legR.knee.rotation.set(pose.kneeRRx, 0, 0); legR.ankle.rotation.set(pose.ankleRRx, 0, 0)
+
+      // 战裙自适应防穿模 + 二次随动
+      const liftL = Math.max(0, -pose.hipLRx), liftR = Math.max(0, -pose.hipRRx)
+      skirtFront.rotation.x = -(0.06 + Math.max(liftL, liftR) * 0.72) + sec.skF
+      skirtLeft.rotation.set(-liftL * 0.36 + sec.skL * 0.6, 0, -(0.05 + liftL * 0.24) - Math.abs(sec.skL) * 0.5)
+      skirtRight.rotation.set(-liftR * 0.36 + sec.skR * 0.6, 0, (0.05 + liftR * 0.24) + Math.abs(sec.skR) * 0.5)
+      skirtRear.rotation.x = 0.06 + Math.max(0, pose.hipLRx, pose.hipRRx) * 0.65 + sec.skB
+
+      // 靠旗推进翼与紧凑喷口光束
+      wingSpreadLerp += ((wingsOpen ? Math.max(0.95, pose.wingSpread) : pose.wingSpread) - wingSpreadLerp) * (1 - Math.exp(-7.5 * dt))
+      const ws = Math.max(0, Math.min(1.15, wingSpreadLerp + sec.wingSpread))
+      wingLOuter.rotation.set(-0.18 - ws * 0.14 + sec.wingPitch, -0.25 + ws * 0.18, 0.2 + ws * 0.72)
+      wingLInner.rotation.set(-0.22 - ws * 0.15 + sec.wingPitch * 1.15, -0.3 + ws * 0.2, 0.08 + ws * 0.4)
+      wingROuter.rotation.set(-0.18 - ws * 0.14 + sec.wingPitch, 0.25 - ws * 0.18, -0.2 - ws * 0.72)
+      wingRInner.rotation.set(-0.22 - ws * 0.15 + sec.wingPitch * 1.15, 0.3 - ws * 0.2, -0.08 - ws * 0.4)
+
+      const wp = wingsOpen ? Math.max(0.88, pose.wingPower) : pose.wingPower
+      const jetFlicker = 0.85 + 0.14 * Math.sin(worldTime * 48)
+      thrusterJets.forEach((jg) => {
+        jg.visible = wp > 0.65
+        if (jg.visible) jg.scale.set(0.85 + wp * 0.2, (0.75 + wp * 0.55) * jetFlicker, 0.85 + wp * 0.2)
+      })
+
+      // 武器伸缩、持握/背负切换与弧形刀气残影
+      const wantTang = currentAction === 'salute' ? 0 : (tangDeployed ? 1 : 0)
+      tangDeployLerp += (wantTang - tangDeployLerp) * (1 - Math.exp(-10 * dt))
+      tangSlide.visible = tangDeployLerp > 0.02
+      tangSlide.position.y = THREE.MathUtils.lerp(0.62, -0.58, tangDeployLerp)
+      tangSlide.scale.set(1, 0.22 + 0.78 * tangDeployLerp, 1)
+      tangHalo.visible = tangDeployLerp > 0.3
+
+      const showInHand = guanDaoInHand && currentAction !== 'salute'
+      guanDaoHand.visible = showInHand
+      guanDaoBack.visible = !showInHand
+
+      guanDaoTrailGrp.visible = showInHand && pose.gdTrail > 0.04
+      if (guanDaoTrailGrp.visible) {
+        guanDaoTrailGrp.rotation.set(0, -0.35, Math.PI / 2)
+        const sc = 0.88 + pose.gdTrail * 0.22; guanDaoTrailGrp.scale.set(sc, sc, sc)
+      }
+      tangTrailMesh.visible = tangDeployLerp > 0.6 && pose.tangTrail > 0.04
+      slashTrailMat.opacity = Math.max(0, Math.min(0.88, Math.max(pose.gdTrail, pose.tangTrail)))
+
+      // 5 层浑天仪涡轮核心高速动态运转
+      turbineGrp.rotation.z += dt * (4.4 + pose.flash * 6.0)
+      armillaryOuter.rotation.z -= dt * (1.35 + pose.flash * 2.8)
+      armillaryOuter.rotation.x = Math.sin(worldTime * 1.1) * 0.2
+      armillaryInner.rotation.z += dt * (2.25 + pose.flash * 3.8)
+      armillaryInner.rotation.y = Math.cos(worldTime * 1.4) * 0.34
+      armillaryInner.rotation.x = Math.sin(worldTime * 0.9) * 0.26
+
+      const pulse = 0.93 + 0.07 * Math.sin(worldTime * 3.0)
+      MAT.coreGlow.emissiveIntensity = (3.2 + pose.flash * 1.6) * pulse
+      MAT.coreHalo.opacity = (0.28 + pose.flash * 0.26) * pulse
+      coreHaloMesh.scale.setScalar((1.0 + pose.flash * 0.28) * pulse)
+
+      const csScale = Math.max(0.75, 1.0 - Math.max(0, pose.pelvisY) * 0.16)
+      contactShadowMesh.scale.set(csScale, csScale, 1)
+      contactShadowMesh.position.set(pose.pelvisX * 0.6, 0.002, pose.pelvisZ * 0.6)
+
+      if (pose.shake > 0.015) {
+        const a = pose.shake * 0.32
+        shakePrev.set(Math.sin(worldTime * 78) * a, Math.cos(worldTime * 92) * a * 1.2, Math.sin(worldTime * 64) * a * 0.35)
+        camera.position.add(shakePrev)
+      }
+
+      renderer.render(scene, camera)
+    }
+
+    syncWeaponBtns()
+    requestAnimationFrame(animate)
+  </script>
+</body>
+</html>

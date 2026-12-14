@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 
 /**
- * 同步烘焙真实重工摄影棚天幕 PMREM 环境反射贴图（直接挂载至 THREE.Scene.environment）。
- *
- * 亮灰天幕漫反射基底 (#5f6b7a) + 多向高动态柔光灯箱 + 局部深色反差吸光带 (#161c24)，
- * 保证深枪灰金属在 #edf1f6 纯白精检棚背景下既具备强烈冷峻金属高光，又绝不死黑发闷。
+ * 《环太平洋》重工摄影棚高对比工业桁架软箱环境贴图（Studio Gantry Softbox PMREM）：
+ * 深邃暗钢吸光背景（#0d1218）+ 强力顶部桁架柔光灯带 + 冷暖双侧塑形反光板 + 锐利黑旗，
+ * 让战损玄青绿重钢（哑光漆面低金属度 vs 边缘掉漆高金属度裸钢）、锻造古青铜与重油污枪灰骨架
+ * 呈现出电影级《流浪者 / 暴风赤红》的真实重金属明暗反差，彻底告别均匀发灰的塑料感！
  */
 export function createIndustrialStudioEnvMap(
   renderer: THREE.WebGLRenderer,
@@ -13,55 +13,80 @@ export function createIndustrialStudioEnvMap(
   pmrem.compileEquirectangularShader()
 
   const envScene = new THREE.Scene()
-  envScene.background = new THREE.Color('#5a6575')
+  // 深暗摄影棚基调，确保倒角棱线和裸露钢面映出锐利黑白金属过渡！
+  envScene.background = new THREE.Color('#0e141b')
+
+  const disposables: { dispose: () => void }[] = []
 
   const addPanel = (
+    w: number,
+    h: number,
     colorHex: string,
     intensity: number,
     pos: [number, number, number],
-    lookAt: [number, number, number],
-    size: [number, number],
   ) => {
-    const col = new THREE.Color(colorHex).multiplyScalar(intensity)
+    const geo = new THREE.PlaneGeometry(w, h)
     const mat = new THREE.MeshBasicMaterial({
-      color: col,
+      color: new THREE.Color(colorHex).multiplyScalar(intensity),
       side: THREE.DoubleSide,
-      toneMapped: false,
     })
-    const geo = new THREE.PlaneGeometry(size[0], size[1])
     const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.set(pos[0], pos[1], pos[2])
-    mesh.lookAt(lookAt[0], lookAt[1], lookAt[2])
+    mesh.position.set(...pos)
+    mesh.lookAt(0, 0, 0)
     envScene.add(mesh)
-    return { geo, mat }
+    disposables.push(geo, mat)
   }
 
-  const disposables = [
-    // 顶部大面积工业精检天光柔光箱
-    addPanel('#ffffff', 4.8, [0, 13, 2], [0, 0, 0], [20, 12]),
-    // 左前 45° 主塑形高光柔光箱（打出装甲倒角银白金属亮棱）
-    addPanel('#ffffff', 4.5, [-9, 6, 10], [0, 0.5, 0], [9, 16]),
-    // 右前 45° 辅光柔光箱（照亮正面右侧胸甲、腿甲与拳套金属层次）
-    addPanel('#e6eef8', 3.1, [9, 4, 10], [0, 0, 0], [9, 14]),
-    // 正面大面积柔和漫射屏（防止正对镜头的垂直金属面变黑！）
-    addPanel('#dce5f0', 2.3, [0, 1, 14], [0, 0, 0], [18, 12]),
-    // 右后与左后冷钢轮廓高光条
-    addPanel('#d4e6ff', 4.2, [12, 6, -6], [0, 0.5, 0], [6, 16]),
-    addPanel('#e2ecfa', 3.6, [-11, 6, -7], [0, 0.5, 0], [7, 16]),
-    // 底部整备台漫反射补光（确保 360° 底部仰视清晰明亮）
-    addPanel('#cbd5e1', 2.6, [0, -11, 2], [0, 0, 0], [22, 22]),
-    // 侧方局部深炭钢吸光带（提供真实金属明暗反差线条，消除灰蒙塑料感）
-    addPanel('#141920', 1.0, [-13, 0, 0], [0, 0, 0], [5, 16]),
-    addPanel('#141920', 1.0, [13, 0, 1], [0, 0, 0], [5, 16]),
-  ]
+  // 顶部双列工业龙门桁架灯带（中间留出暗缝，形成真实机库天窗条状高光！）
+  addPanel(14, 4.2, '#ffffff', 5.6, [0, 11.4, 3.6])
+  addPanel(14, 3.6, '#eaf2fc', 4.8, [0, 11.4, -3.8])
+  // 前上方 45° 主塑形条形灯（切出胸甲护心镜、凤翅战盔与双层肩甲的锐利斜切高光）
+  addPanel(11, 2.4, '#fff8ec', 4.6, [-3.0, 8.6, 9.8])
+  // 左侧暖工业反光墙 + 右侧冷钢轮廓灯带
+  addPanel(4.2, 12.5, '#ffecd4', 4.1, [-11.5, 3.4, 4.8])
+  addPanel(4.0, 12.5, '#cfe4ff', 4.5, [11.6, 4.0, -2.6])
+  // 后上方强烈冷白轮廓背光（在披风与冷钢巨刃边缘拉出锋利银边）
+  addPanel(15, 3.8, '#dcecff', 4.2, [0, 7.8, -11.4])
+  // 影棚地面柔和冷灰反弹光（防止装甲下沿死黑）
+  addPanel(24, 24, '#9aa8b8', 0.85, [0, -9.2, 0])
 
-  const renderTarget = pmrem.fromScene(envScene, 0.03)
+  // 强对比工业黑旗（切断多余漫反射，塑造《环太平洋》金属倒角的冷冽钢感）
+  addPanel(10.5, 6.2, '#040608', 1.0, [-7.2, -1.0, -7.2])
+  addPanel(10.5, 6.2, '#040608', 1.0, [7.2, -0.8, 7.2])
+  addPanel(13.0, 4.8, '#05080c', 1.0, [0, 1.2, 11.2])
+  addPanel(13.0, 4.6, '#05080c', 1.0, [0, -0.6, -11.0])
 
-  for (const item of disposables) {
-    item.geo.dispose()
-    item.mat.dispose()
+  const renderTarget = pmrem.fromScene(envScene, 0.025)
+
+  for (const d of disposables) {
+    d.dispose()
   }
   pmrem.dispose()
 
   return renderTarget.texture
+}
+
+/**
+ * 干净高级亮灰白工业影棚渐变背景（#eef2f6 -> #e5ebf1 -> #d8e0e9），
+ * 与 THREE.FogExp2(0xe6ecf2, 0.011) 无缝融合，Early-Z 零全屏过绘。
+ */
+export function createBrightStudioBackgroundTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas')
+  canvas.width = 4
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')!
+  const grad = ctx.createLinearGradient(0, 0, 0, 256)
+  grad.addColorStop(0.0, '#eef2f6')
+  grad.addColorStop(0.48, '#e6ecf2')
+  grad.addColorStop(0.82, '#dde4ec')
+  grad.addColorStop(1.0, '#d3dce6')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 4, 256)
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.magFilter = THREE.LinearFilter
+  tex.minFilter = THREE.LinearFilter
+  tex.needsUpdate = true
+  return tex
 }

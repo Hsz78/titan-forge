@@ -4,22 +4,21 @@ import {
   toCreasedNormals,
 } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
+/**
+ * 关圣帝君 × 《环太平洋》（危险流浪者 / 暴风赤红）万吨重工机甲材质槽位
+ */
 export const MAT_SLOT = {
-  GUNMETAL_DARK: 0,
-  GUNMETAL_MID: 1,
-  GUNMETAL_HEAVY: 2,
-  MACHINED_SILVER: 3,
-  INNER_FRAME: 4,
-  CHROME_PISTON: 5,
-  COPPER_HYDRAULIC: 6,
-  HAZARD_ORANGE: 7,
-  DARK_VENT: 8,
-  REACTOR_RING: 9,
-  REACTOR_CENTER: 10,
-  VISOR_GLOW: 11,
-  THRUSTER_GLOW: 12,
-  BLADE_EDGE: 13,
-  PLASMA_GLOW: 14,
+  ARMOR_MAIN: 0,      // 玄青绿/战舰暗翡翠重钢烤漆（1024px 4通道耦合法线/金属度/粗糙度/战损贴图）
+  ARMOR_SECONDARY: 1, // 深暗玄青战舰装甲副色（同绑 4 通道重工战损贴图）
+  OILED_GUNMETAL: 2,  // 重油污枪灰钢骨架/液压/长髯骨节/刀柄（高反光拉丝重钢）
+  COLD_STEEL: 3,      // 冷钢弯月刀身/镀铬液压活塞杆/16叶钛钢涡轮
+  ANTIQUE_BRONZE: 4,  // 锻造古青铜金：盔冠/凤翅/兽首吞肩/护心镜/龙首护手
+  JUJUBE_RED: 5,      // 暴风赤红质感重枣暗朱红：关公面甲/机械披风内衬/战裙内衬
+  COPPER_COIL: 6,     // 暗紫铜电磁感应线圈与动力铜管
+  DARK_CAVITY: 7,     // 反应堆深凹内壁与散热排风腔
+  PLASMA_CORE: 8,     // 胸口八卦太极核能炉琥珀金高亮核心
+  VISOR_EMISSIVE: 9,  // 关公狭长上挑炽金丹凤眼目镜
+  BLADE_EMISSIVE: 10, // 青龙偃月大刀炽橙色等离子热能刃口
 } as const
 
 export type MatSlotIndex = (typeof MAT_SLOT)[keyof typeof MAT_SLOT]
@@ -34,9 +33,9 @@ export interface TransformOpts {
   pos?: [number, number, number]
   rot?: [number, number, number]
   scale?: [number, number, number]
-  /** 硬表面折痕角（弧度），默认 38° */
+  /** 硬表面折痕角（弧度），默认 36° */
   creaseAngle?: number
-  /** 局部腔体环境光遮蔽系数 */
+  /** 局部腔体环境光遮蔽系数（内构与凹槽越深越小，塑造万吨机甲重量感） */
   aoMultiplier?: number
 }
 
@@ -60,14 +59,48 @@ function flipWindingOrderNonIndexed(geo: THREE.BufferGeometry) {
 }
 
 /**
+ * 构建真实倒角厚重舰钢板块（ExtrudeGeometry + bevelEnabled），捕捉影棚冷暖高光与掉漆棱线。
+ */
+export function createBevelBoxGeometry(
+  w: number,
+  h: number,
+  d: number,
+  bevel = 0.036,
+): THREE.ExtrudeGeometry {
+  const b = Math.max(0.005, Math.min(bevel, w * 0.24, h * 0.24, d * 0.34))
+  const iw = Math.max(0.004, w - b * 2)
+  const ih = Math.max(0.004, h - b * 2)
+  const id = Math.max(0.004, d - b * 2)
+  const hw = iw / 2
+  const hh = ih / 2
+
+  const shape = new THREE.Shape()
+  shape.moveTo(-hw, -hh)
+  shape.lineTo(hw, -hh)
+  shape.lineTo(hw, hh)
+  shape.lineTo(-hw, hh)
+  shape.closePath()
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    steps: 1,
+    depth: id,
+    bevelEnabled: true,
+    bevelThickness: b,
+    bevelSize: b,
+    bevelSegments: 1,
+  })
+  geo.center()
+  return geo
+}
+
+/**
  * 安全克隆源几何体（绝不原地修改共享母模！）、执行空间变换、修正镜像绕序、
- * 生成硬表面锐利折痕法线并烘焙三向投影 UV 与腔体 AO 顶点色。
+ * 生成硬表面 36° 折痕法线、烘焙无拉伸三向盒式投影 UV，并烘焙电影级腔体与自下而上重工 AO 权重。
  */
 export function prepareHardSurfaceGeo(
   source: THREE.BufferGeometry,
   opts?: TransformOpts,
 ): THREE.BufferGeometry {
-  // 关键：必须先克隆并转为非索引几何体，防止 toCreasedNormals 原地修改共享母模导致坐标累加错位！
   const working = source.index ? source.toNonIndexed() : source.clone()
 
   if (opts?.pos || opts?.rot || opts?.scale) {
@@ -84,15 +117,15 @@ export function prepareHardSurfaceGeo(
     }
   }
 
-  // 在变换与镜像绕序修正之后统一计算硬表面折痕法线，确保所有面法线 100% 朝外且棱角锐利
-  const crease = opts?.creaseAngle ?? (Math.PI * 38) / 180
+  const crease = opts?.creaseAngle ?? (Math.PI * 36) / 180
   working.computeVertexNormals()
   const geo = toCreasedNormals(working, crease)
   if (geo !== working) {
     working.dispose()
   }
 
-  // 统一生成无拉伸世界尺度三向盒式投影 UV，让所有装甲板的接缝/铆钉/划痕比例完全一致
+  // 10 单位世界尺度无拉伸三向盒式投影 UV（确保重力向下的机油流痕、海洋锈迹与铆钉比例统一锐利！）
+  const UV_SCALE = 0.23
   const posAttr = geo.getAttribute('position')
   const normAttr = geo.getAttribute('normal')
   const count = posAttr.count
@@ -105,14 +138,14 @@ export function prepareHardSurfaceGeo(
     const ny = normAttr ? Math.abs(normAttr.getY(i)) : 0
     const nz = normAttr ? Math.abs(normAttr.getZ(i)) : 1
     if (nx >= ny && nx >= nz) {
-      uvs[i * 2] = z * 1.15
-      uvs[i * 2 + 1] = y * 1.15
+      uvs[i * 2] = z * UV_SCALE
+      uvs[i * 2 + 1] = y * UV_SCALE
     } else if (ny >= nx && ny >= nz) {
-      uvs[i * 2] = x * 1.15
-      uvs[i * 2 + 1] = z * 1.15
+      uvs[i * 2] = x * UV_SCALE
+      uvs[i * 2 + 1] = z * UV_SCALE
     } else {
-      uvs[i * 2] = x * 1.15
-      uvs[i * 2 + 1] = y * 1.15
+      uvs[i * 2] = x * UV_SCALE
+      uvs[i * 2 + 1] = y * UV_SCALE
     }
   }
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
@@ -123,38 +156,50 @@ export function prepareHardSurfaceGeo(
     }
   }
 
-  // 烘焙适度硬表面腔体 AO 与朝上斜面高光权重
-  const colors = new Float32Array(count * 3)
+  // 《环太平洋》重工电影级顶点 AO：强化下表面阴影、板块夹缝暗部与底盘泥尘压重感，根治塑料发平！
   const aoBase = opts?.aoMultiplier ?? 1.0
+  const colors = new Float32Array(count * 3)
   geo.computeBoundingBox()
   const bb = geo.boundingBox!
-  const spanY = Math.max(0.05, bb.max.y - bb.min.y)
+  const yMin = bb.min.y
+  const ySpan = Math.max(bb.max.y - yMin, 0.001)
 
   for (let i = 0; i < count; i++) {
-    const y = posAttr.getY(i)
+    const wy = posAttr.getY(i)
     const ny = normAttr ? normAttr.getY(i) : 0
-    const nz = normAttr ? normAttr.getZ(i) : 0
-    const localH = (y - bb.min.y) / spanY
-    const directionalAO = 0.88 + 0.12 * localH + 0.06 * ny + 0.03 * Math.abs(nz)
-    const shade = Math.max(0.68, Math.min(1.08, directionalAO * aoBase))
-    colors[i * 3] = shade
+    const yNorm = (wy - yMin) / ySpan
+    // 顶部受光饱满、底面沉重压暗（0.68..1.00），塑造万吨钢铁体量感
+    const hemiAO = 0.72 + 0.28 * Math.max(0, ny * 0.5 + 0.5)
+    const gradAO = 0.86 + 0.14 * yNorm
+    // 脚踝与小腿下端轻微海洋盐碱/混凝土粉尘微压暗（与流浪者/暴风赤红一致！）
+    const groundWeight = wy < 1.6 ? 0.86 + 0.14 * Math.max(0, wy / 1.6) : 1.0
+    const shade = Math.min(
+      1.0,
+      Math.max(0.42, aoBase * hemiAO * gradAO * groundWeight),
+    )
+    // 极微弱暖锈/冷钢微妙色偏（下沿微暖尘、顶面纯冷钢）
+    const dustWarm = wy < 1.3 ? (1 - Math.max(0, wy / 1.3)) * 0.04 : 0
+    colors[i * 3] = Math.min(1.0, shade + dustWarm)
     colors[i * 3 + 1] = shade
-    colors[i * 3 + 2] = shade
+    colors[i * 3 + 2] = Math.max(0.38, shade - dustWarm * 0.7)
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
 
   return geo
 }
 
+/**
+ * 刚体多材质组合并构建器：合批降低 Draw Call，配合精简分段数稳跑 60+ FPS。
+ */
 export class RigidPartBuilder {
   private buckets = new Map<MatSlotIndex, THREE.BufferGeometry[]>()
 
   add(
     slot: MatSlotIndex,
-    geometry: THREE.BufferGeometry,
+    source: THREE.BufferGeometry,
     opts?: TransformOpts,
   ): this {
-    const prepared = prepareHardSurfaceGeo(geometry, opts)
+    const prepared = prepareHardSurfaceGeo(source, opts)
     let list = this.buckets.get(slot)
     if (!list) {
       list = []
@@ -169,9 +214,21 @@ export class RigidPartBuilder {
     size: [number, number, number],
     opts?: TransformOpts,
   ): this {
-    const g = new THREE.BoxGeometry(size[0], size[1], size[2])
-    this.add(slot, g, opts)
-    g.dispose()
+    const tmp = new THREE.BoxGeometry(size[0], size[1], size[2])
+    this.add(slot, tmp, opts)
+    tmp.dispose()
+    return this
+  }
+
+  addBevelBox(
+    slot: MatSlotIndex,
+    size: [number, number, number],
+    bevel = 0.032,
+    opts?: TransformOpts,
+  ): this {
+    const tmp = createBevelBoxGeometry(size[0], size[1], size[2], bevel)
+    this.add(slot, tmp, opts)
+    tmp.dispose()
     return this
   }
 
@@ -180,24 +237,24 @@ export class RigidPartBuilder {
     rTop: number,
     rBot: number,
     height: number,
-    radialSegs = 16,
+    segs = 12,
     opts?: TransformOpts,
   ): this {
-    const g = new THREE.CylinderGeometry(rTop, rBot, height, radialSegs)
-    this.add(slot, g, opts)
-    g.dispose()
+    const tmp = new THREE.CylinderGeometry(rTop, rBot, height, segs)
+    this.add(slot, tmp, opts)
+    tmp.dispose()
     return this
   }
 
   addSphere(
     slot: MatSlotIndex,
     radius: number,
-    segs = 16,
+    segs = 10,
     opts?: TransformOpts,
   ): this {
-    const g = new THREE.SphereGeometry(radius, segs, segs)
-    this.add(slot, g, { ...opts, creaseAngle: Math.PI * 0.45 })
-    g.dispose()
+    const tmp = new THREE.SphereGeometry(radius, segs, Math.max(7, segs - 2))
+    this.add(slot, tmp, opts)
+    tmp.dispose()
     return this
   }
 
@@ -205,166 +262,200 @@ export class RigidPartBuilder {
     slot: MatSlotIndex,
     radius: number,
     tube: number,
-    radialSegs = 10,
-    tubularSegs = 24,
+    radialSegs = 6,
+    tubularSegs = 16,
     opts?: TransformOpts,
   ): this {
-    const g = new THREE.TorusGeometry(radius, tube, radialSegs, tubularSegs)
-    this.add(slot, g, { ...opts, creaseAngle: Math.PI * 0.45 })
-    g.dispose()
+    const tmp = new THREE.TorusGeometry(radius, tube, radialSegs, tubularSegs)
+    this.add(slot, tmp, opts)
+    tmp.dispose()
     return this
   }
 
+  /** 《环太平洋》流浪者/暴风赤红式粗大双级液压减震缸（重油污枪灰缸筒 + 古青铜密封环 + 镀铬冷钢活塞杆 + 双球铰耳座） */
   addHydraulicActuator(
-    p1: [number, number, number],
-    p2: [number, number, number],
-    radius = 0.036,
-    barrelSlot: MatSlotIndex = MAT_SLOT.COPPER_HYDRAULIC,
+    from: [number, number, number],
+    to: [number, number, number],
+    radius = 0.095,
+    barrelSlot: MatSlotIndex = MAT_SLOT.OILED_GUNMETAL,
   ): this {
-    const v1 = new THREE.Vector3(...p1)
-    const v2 = new THREE.Vector3(...p2)
-    const dir = new THREE.Vector3().subVectors(v2, v1)
+    const a = new THREE.Vector3(...from)
+    const b = new THREE.Vector3(...to)
+    const dir = new THREE.Vector3().subVectors(b, a)
     const len = dir.length()
-    if (len < 0.02) return this
-
-    const mid = new THREE.Vector3().addVectors(v1, v2).multiplyScalar(0.5)
-    const up = new THREE.Vector3(0, 1, 0)
+    if (len < 1e-4) return this
+    const dirN = dir.clone().normalize()
     const quat = new THREE.Quaternion().setFromUnitVectors(
-      up,
-      dir.clone().normalize(),
+      new THREE.Vector3(0, 1, 0),
+      dirN,
     )
-    const eul = new THREE.Euler().setFromQuaternion(quat)
-    const rot: [number, number, number] = [eul.x, eul.y, eul.z]
+    const euler = new THREE.Euler().setFromQuaternion(quat)
+    const rot: [number, number, number] = [euler.x, euler.y, euler.z]
 
-    this.addCylinder(
-      MAT_SLOT.CHROME_PISTON,
-      radius * 0.64,
-      radius * 0.64,
-      len * 0.94,
-      12,
-      { pos: [mid.x, mid.y, mid.z], rot },
-    )
-
-    const barrelCenter = new THREE.Vector3().lerpVectors(v1, v2, 0.34)
-    this.addCylinder(barrelSlot, radius, radius, len * 0.56, 14, {
+    const barrelLen = len * 0.56
+    const barrelCenter = a.clone().addScaledVector(dirN, barrelLen * 0.5)
+    this.addCylinder(barrelSlot, radius, radius * 1.08, barrelLen, 10, {
       pos: [barrelCenter.x, barrelCenter.y, barrelCenter.z],
       rot,
+      aoMultiplier: 0.78,
     })
 
-    const glandCenter = new THREE.Vector3().lerpVectors(v1, v2, 0.62)
+    const collarPos = a.clone().addScaledVector(dirN, barrelLen)
     this.addCylinder(
-      MAT_SLOT.MACHINED_SILVER,
-      radius * 1.14,
-      radius * 1.14,
-      Math.min(0.05, len * 0.11),
-      14,
-      { pos: [glandCenter.x, glandCenter.y, glandCenter.z], rot },
+      MAT_SLOT.ANTIQUE_BRONZE,
+      radius * 1.24,
+      radius * 1.24,
+      radius * 1.1,
+      10,
+      { pos: [collarPos.x, collarPos.y, collarPos.z], rot },
     )
 
-    for (const t of [0.04, 0.96]) {
-      const cPos = new THREE.Vector3().lerpVectors(v1, v2, t)
-      this.addCylinder(
-        MAT_SLOT.INNER_FRAME,
-        radius * 1.14,
-        radius * 1.14,
-        Math.min(0.06, len * 0.12),
-        12,
-        { pos: [cPos.x, cPos.y, cPos.z], rot, aoMultiplier: 0.88 },
-      )
-    }
+    const rodLen = len * 0.48
+    const rodCenter = a.clone().addScaledVector(dirN, len - rodLen * 0.5)
+    this.addCylinder(
+      MAT_SLOT.COLD_STEEL,
+      radius * 0.56,
+      radius * 0.56,
+      rodLen,
+      10,
+      { pos: [rodCenter.x, rodCenter.y, rodCenter.z], rot },
+    )
 
+    for (const p of [a, b]) {
+      this.addSphere(MAT_SLOT.OILED_GUNMETAL, radius * 0.96, 8, {
+        pos: [p.x, p.y, p.z],
+        aoMultiplier: 0.75,
+      })
+    }
     return this
   }
 
+  /** 《环太平洋》重工行星齿轮旋转关节轴鼓（暴风赤红/流浪者关节视觉核心） */
   addRotaryJointDrum(
     pos: [number, number, number],
-    outerRadius: number,
+    radius: number,
     width: number,
     axis: 'x' | 'z' = 'x',
   ): this {
     const rot: [number, number, number] =
       axis === 'x' ? [0, 0, Math.PI / 2] : [Math.PI / 2, 0, 0]
+    const torusRot: [number, number, number] =
+      axis === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]
 
-    this.addCylinder(MAT_SLOT.INNER_FRAME, outerRadius, outerRadius, width, 24, {
+    this.addCylinder(MAT_SLOT.OILED_GUNMETAL, radius, radius, width, 14, {
       pos,
       rot,
-      aoMultiplier: 0.88,
+      aoMultiplier: 0.74,
     })
-    this.addCylinder(
-      MAT_SLOT.MACHINED_SILVER,
-      outerRadius * 0.72,
-      outerRadius * 0.72,
-      width + 0.03,
-      20,
-      { pos, rot },
+    for (const side of [-1, 1] as const) {
+      const off = side * (width * 0.5 + 0.015)
+      const p: [number, number, number] =
+        axis === 'x'
+          ? [pos[0] + off, pos[1], pos[2]]
+          : [pos[0], pos[1], pos[2] + off]
+      this.addTorus(
+        MAT_SLOT.ANTIQUE_BRONZE,
+        radius * 0.74,
+        radius * 0.11,
+        6,
+        14,
+        { pos: p, rot: torusRot },
+      )
+      this.addCylinder(
+        MAT_SLOT.COLD_STEEL,
+        radius * 0.38,
+        radius * 0.38,
+        0.05,
+        10,
+        { pos: p, rot },
+      )
+    }
+    return this
+  }
+
+  /** 舰桥/机甲重型吊装耳环与滚架保护栏（流浪者肩颈标志性工业细节） */
+  addLiftLug(
+    pos: [number, number, number],
+    rot: [number, number, number] = [0, 0, 0],
+    scale = 1.0,
+  ): this {
+    this.addBevelBox(
+      MAT_SLOT.OILED_GUNMETAL,
+      [0.14 * scale, 0.22 * scale, 0.24 * scale],
+      0.016 * scale,
+      { pos, rot, aoMultiplier: 0.78 },
     )
-    this.addCylinder(
-      MAT_SLOT.GUNMETAL_DARK,
-      outerRadius * 0.46,
-      outerRadius * 0.46,
-      width + 0.055,
-      16,
-      { pos, rot },
-    )
-    this.addCylinder(
-      MAT_SLOT.COPPER_HYDRAULIC,
-      outerRadius * 0.22,
-      outerRadius * 0.22,
-      width + 0.075,
+    this.addTorus(
+      MAT_SLOT.COLD_STEEL,
+      0.11 * scale,
+      0.028 * scale,
+      6,
       12,
-      { pos, rot },
+      {
+        pos: [pos[0], pos[1] + 0.12 * scale, pos[2]],
+        rot,
+      },
     )
     return this
   }
 
+  /** 重型高压液压油管 / 颈部紫铜缆束 */
   addHydraulicHose(
-    pts: [number, number, number][],
-    radius = 0.022,
-    tubularSegs = 14,
+    points: [number, number, number][],
+    radius = 0.048,
+    slot: MatSlotIndex = MAT_SLOT.DARK_CAVITY,
   ): this {
     const curve = new THREE.CatmullRomCurve3(
-      pts.map((p) => new THREE.Vector3(...p)),
+      points.map((p) => new THREE.Vector3(...p)),
     )
-    const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, radius, 8, false)
-    this.add(MAT_SLOT.INNER_FRAME, tubeGeo, {
-      creaseAngle: Math.PI * 0.45,
-      aoMultiplier: 0.8,
-    })
-    tubeGeo.dispose()
+    const tube = new THREE.TubeGeometry(curve, 8, radius, 6, false)
+    this.add(slot, tube, { aoMultiplier: 0.74 })
+    tube.dispose()
     return this
   }
 
   build(): THREE.BufferGeometry {
-    const slotMergedGeos: THREE.BufferGeometry[] = []
-    const slotIndices: MatSlotIndex[] = []
+    const slots = Array.from(this.buckets.keys()).sort((a, b) => a - b)
+    const perSlotGeos: THREE.BufferGeometry[] = []
+    const groupMeta: { materialIndex: number; count: number }[] = []
 
-    const sortedSlots = Array.from(this.buckets.keys()).sort((a, b) => a - b)
-    for (const slot of sortedSlots) {
+    for (const slot of slots) {
       const list = this.buckets.get(slot)!
-      if (list.length === 0) continue
-      const singleSlotGeo =
+      const mergedSlot =
         list.length === 1 ? list[0] : mergeGeometries(list, false)
+      if (!mergedSlot) {
+        throw new Error(`Failed to merge geometry bucket for slot ${slot}`)
+      }
       if (list.length > 1) {
         list.forEach((g) => g.dispose())
       }
-      slotMergedGeos.push(singleSlotGeo)
-      slotIndices.push(slot)
+      perSlotGeos.push(mergedSlot)
+      groupMeta.push({
+        materialIndex: slot,
+        count: mergedSlot.getAttribute('position').count,
+      })
     }
 
-    if (slotMergedGeos.length === 0) {
-      return new THREE.BufferGeometry()
+    const finalGeo =
+      perSlotGeos.length === 1
+        ? perSlotGeos[0]
+        : mergeGeometries(perSlotGeos, false)
+    if (!finalGeo) {
+      throw new Error('Failed to build final multi-group BufferGeometry')
+    }
+    if (perSlotGeos.length > 1) {
+      perSlotGeos.forEach((g) => g.dispose())
     }
 
-    const finalGeo = mergeGeometries(slotMergedGeos, true)
-    slotMergedGeos.forEach((g) => g.dispose())
-
-    for (let i = 0; i < finalGeo.groups.length; i++) {
-      finalGeo.groups[i].materialIndex = slotIndices[i]
+    finalGeo.clearGroups()
+    let start = 0
+    for (const gm of groupMeta) {
+      finalGeo.addGroup(start, gm.count, gm.materialIndex)
+      start += gm.count
     }
 
-    finalGeo.computeBoundingSphere()
     finalGeo.computeBoundingBox()
-    this.buckets.clear()
+    finalGeo.computeBoundingSphere()
     return finalGeo
   }
 }

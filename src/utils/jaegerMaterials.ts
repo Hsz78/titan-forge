@@ -1,299 +1,673 @@
 import * as THREE from 'three'
 
-interface SynthesizedPbrMaps {
-  gunmetalAlbedo: THREE.CanvasTexture
-  hazardAlbedo: THREE.CanvasTexture
-  roughnessMap: THREE.CanvasTexture
-  normalMap: THREE.DataTexture
-  dispose: () => void
+/**
+ * 将灰度高度图一次性烘焙为切线空间 RGB 法线贴图（Sobel 3×3）：
+ * 相比 bumpMap（每像素 3 次贴图采样 + 屏幕空间偏导模糊），normalMap 仅需 1 次贴图采样（GPU 快 3 倍！），
+ * 且装甲深缝、铆钉凸起、焊缝与散热百叶在任意斜视角度都极其锐利立体！
+ */
+function bakeNormalMapFromHeightCanvas(
+  heightCanvas: HTMLCanvasElement,
+  strength: number,
+  aniso: number,
+): THREE.CanvasTexture {
+  const S = heightCanvas.width
+  const hCtx = heightCanvas.getContext('2d')!
+  const src = hCtx.getImageData(0, 0, S, S).data
+
+  const nCan = document.createElement('canvas')
+  nCan.width = S
+  nCan.height = S
+  const nCtx = nCan.getContext('2d')!
+  const out = nCtx.createImageData(S, S)
+  const dst = out.data
+
+  const sampleH = (x: number, y: number) => {
+    const wx = (x + S) & (S - 1)
+    const wy = (y + S) & (S - 1)
+    return src[(wy * S + wx) * 4] / 255
+  }
+
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const tl = sampleH(x - 1, y - 1)
+      const t = sampleH(x, y - 1)
+      const tr = sampleH(x + 1, y - 1)
+      const l = sampleH(x - 1, y)
+      const r = sampleH(x + 1, y)
+      const bl = sampleH(x - 1, y + 1)
+      const b = sampleH(x, y + 1)
+      const br = sampleH(x + 1, y + 1)
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength
+      const dz = 1.0
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz)
+
+      const p4 = (y * S + x) * 4
+      dst[p4] = Math.round((-dx * invLen * 0.5 + 0.5) * 255)
+      dst[p4 + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255)
+      dst[p4 + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255)
+      dst[p4 + 3] = 255
+    }
+  }
+  nCtx.putImageData(out, 0, 0)
+
+  const tex = new THREE.CanvasTexture(nCan)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.anisotropy = aniso
+  tex.needsUpdate = true
+  return tex
 }
 
 /**
- * 一次性程序化合成四通道耦合工业装甲钢 PBR 贴图组（512×512）：
- * 1. 轧制装甲钢底色与装甲接缝油污 + 边缘裸金属磨损划痕（gunmetalAlbedo）
- * 2. 工业安全橙防锈漆斑驳掉漆露钢底贴图（hazardAlbedo —— 对齐参考图肩甲/头盔橙漆磨损！）
- * 3. 高反差物理粗糙度贴图（划痕裸钢 0.16 / 轧制钢面 0.36~0.48 / 缝隙油泥 0.72）
- * 4. 真实切线空间 RGB 法线贴图（精密装甲接缝凹槽、齐平铆钉、微划痕与锻造纹理）
+ * 电影级《环太平洋》（危险流浪者 / 暴风赤红）1024×1024 四通道物理耦合 PBR 纹理套件：
+ * 1. colorMap（map）：深沉战舰玄青绿钢板（多板块微妙明暗色差 + 海洋盐蚀氧化铁锈迹 + 液压机油向下流痕 + 边缘银灰裸钢掉漆 + 清晰工业警示标线与编号）
+ * 2. metalnessMap：核心去塑料秘诀！完整漆面为低金属度重工哑光军舰漆（灰度 82 ≈ M 0.32），掉漆磨损边缘、深划痕与铆钉顶帽为高金属度裸露锻钢（灰度 245 ≈ M 0.96）！
+ * 3. roughnessMap：哑光舰漆（灰度 158 ≈ R 0.62）+ 潮湿机油流痕（灰度 94 ≈ R 0.37）+ 干涩铁锈（灰度 214 ≈ R 0.84）+ 裸钢刮擦边缘（灰度 46 ≈ R 0.18）！
+ * 4. normalMap：由 1024px 高度图 Sobel 烘焙的切线空间 RGB 法线贴图（深凹装甲缝、凸起铆钉帽、焊缝波纹、散热百叶格栅），GPU 提速 3× 且立体感极强！
  */
-function createHeavySteelPbrMaps(): SynthesizedPbrMaps {
-  const S = 512
-  const heightField = new Float32Array(S * S)
-  const wearField = new Float32Array(S * S)
+function createPacificRimArmorMaps(maxAnisotropy: number): {
+  colorMap: THREE.CanvasTexture
+  metalnessMap: THREE.CanvasTexture
+  roughnessMap: THREE.CanvasTexture
+  normalMap: THREE.CanvasTexture
+  bareMetalNormalMap: THREE.CanvasTexture
+  bareMetalRoughnessMap: THREE.CanvasTexture
+} {
+  const S = 1024
+  const cCan = document.createElement('canvas')
+  cCan.width = S
+  cCan.height = S
+  const cCtx = cCan.getContext('2d')!
 
-  let seed = 9021
+  const mCan = document.createElement('canvas')
+  mCan.width = S
+  mCan.height = S
+  const mCtx = mCan.getContext('2d')!
+
+  const rCan = document.createElement('canvas')
+  rCan.width = S
+  rCan.height = S
+  const rCtx = rCan.getContext('2d')!
+
+  const hCan = document.createElement('canvas')
+  hCan.width = S
+  hCan.height = S
+  const hCtx = hCan.getContext('2d')!
+
+  let seed = 884217
   const rand = () => {
     seed = (seed * 16807) % 2147483647
     return (seed - 1) / 2147483646
   }
 
-  // 1. 精密轧制钢板微纹理（柔和细腻的轧制金属肌理，杜绝粗糙横条纹感）
-  for (let y = 0; y < S; y++) {
-    const millGrain =
-      Math.sin(y * 0.42) * 0.024 +
-      Math.cos(y * 1.35) * 0.016 +
-      Math.sin(y * 4.1) * 0.01
-    for (let x = 0; x < S; x++) {
-      const blotch =
-        Math.sin(x * 0.045 + y * 0.03) * Math.cos(x * 0.025 - y * 0.05) * 0.085
-      heightField[y * S + x] = 0.5 + millGrain + blotch
+  // ===== 1. 基底：多板块微妙明暗色差的战舰玄青绿冷轧钢板（如危险流浪者的船厂分块涂装！）=====
+  const hSeams = [0, 256, 512, 768]
+  const vSeams = [0, 340, 680]
+  const panelTones = [
+    '#1b332a',
+    '#172c24',
+    '#1f3930',
+    '#152821',
+    '#1c352b',
+    '#182e26',
+    '#1d372e',
+    '#14251f',
+    '#1a3128',
+    '#1e382e',
+    '#162a23',
+    '#193027',
+  ]
+  const vBounds = [0, 340, 680, S]
+  const hBounds = [0, 256, 512, 768, S]
+  let pIdx = 0
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      const x0 = vBounds[col]
+      const y0 = hBounds[row]
+      const pw = vBounds[col + 1] - x0
+      const ph = hBounds[row + 1] - y0
+      const tone = panelTones[pIdx++ % panelTones.length]
+      const pg = cCtx.createLinearGradient(x0, y0, x0, y0 + ph)
+      pg.addColorStop(0, tone)
+      pg.addColorStop(1, '#12221c')
+      cCtx.fillStyle = pg
+      cCtx.fillRect(x0, y0, pw, ph)
     }
   }
 
-  // 2. 工业装甲分块接缝凹槽（深槽 + 槽边微磨损亮棱）
-  const carveSeamH = (yCenter: number, x0: number, x1: number) => {
-    for (let dy = -3; dy <= 3; dy++) {
-      const yy = (yCenter + dy + S) % S
-      const depth = dy === 0 ? -0.42 : Math.abs(dy) === 1 ? -0.24 : 0.05
-      const edgeWear = Math.abs(dy) >= 2 ? 0.55 : 0
-      for (let x = x0; x < x1; x++) {
-        const xx = (x + S) % S
-        heightField[yy * S + xx] += depth
-        wearField[yy * S + xx] = Math.max(wearField[yy * S + xx], edgeWear)
-      }
+  // 金属度基底：厚重工业烤漆（灰度 86 ≈ M 0.34，彻底杜绝廉价塑料感！）
+  mCtx.fillStyle = 'rgb(86,86,86)'
+  mCtx.fillRect(0, 0, S, S)
+
+  // 粗糙度基底：半哑光重舰烤漆（灰度 156 ≈ R 0.61）
+  rCtx.fillStyle = 'rgb(156,156,156)'
+  rCtx.fillRect(0, 0, S, S)
+
+  // 高度基底：中性 128
+  hCtx.fillStyle = 'rgb(128,128,128)'
+  hCtx.fillRect(0, 0, S, S)
+
+  // 2. 大尺度战舰风化与海雾盐碱色斑（绝无白点噪点！）
+  for (let i = 0; i < 48; i++) {
+    const cx = rand() * S
+    const cy = rand() * S
+    const rad = 75 + rand() * 190
+    const mode = rand()
+    const g = cCtx.createRadialGradient(cx, cy, 8, cx, cy, rad)
+    if (mode < 0.45) {
+      // 深暗机油/煤烟沉积
+      g.addColorStop(0, 'rgba(9, 17, 14, 0.36)')
+      g.addColorStop(1, 'rgba(9, 17, 14, 0)')
+    } else if (mode < 0.78) {
+      // 褪色海风涂装微亮区
+      g.addColorStop(0, 'rgba(46, 76, 65, 0.22)')
+      g.addColorStop(1, 'rgba(46, 76, 65, 0)')
+    } else {
+      // 微妙海洋氧化铁锈斑（与流浪者/暴风赤红下盘锈迹一致！）
+      g.addColorStop(0, 'rgba(104, 54, 28, 0.22)')
+      g.addColorStop(1, 'rgba(104, 54, 28, 0)')
     }
+    cCtx.fillStyle = g
+    cCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2)
+
+    const rg = rCtx.createRadialGradient(cx, cy, 8, cx, cy, rad)
+    rg.addColorStop(
+      0,
+      mode >= 0.78
+        ? 'rgba(218,218,218,0.34)'
+        : mode < 0.45
+          ? 'rgba(112,112,112,0.30)'
+          : 'rgba(176,176,176,0.24)',
+    )
+    rg.addColorStop(1, 'rgba(156,156,156,0)')
+    rCtx.fillStyle = rg
+    rCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2)
   }
 
-  const carveSeamV = (xCenter: number, y0: number, y1: number) => {
-    for (let dx = -3; dx <= 3; dx++) {
-      const xx = (xCenter + dx + S) % S
-      const depth = dx === 0 ? -0.42 : Math.abs(dx) === 1 ? -0.24 : 0.05
-      const edgeWear = Math.abs(dx) >= 2 ? 0.55 : 0
-      for (let y = y0; y < y1; y++) {
-        const yy = (y + S) % S
-        heightField[yy * S + xx] += depth
-        wearField[yy * S + xx] = Math.max(wearField[yy * S + xx], edgeWear)
-      }
-    }
+  // 3. 细腻工业轧制冷钢微拉丝纹（仅影响光泽与法线微起伏）
+  for (let i = 0; i < 1200; i++) {
+    const x = rand() * S
+    const y = rand() * S
+    const len = 36 + rand() * 150
+    const bright = rand() > 0.5
+    cCtx.strokeStyle = bright
+      ? 'rgba(128, 162, 148, 0.032)'
+      : 'rgba(6, 12, 10, 0.05)'
+    cCtx.lineWidth = 1
+    cCtx.beginPath()
+    cCtx.moveTo(x, y)
+    cCtx.lineTo(x + len, y)
+    cCtx.stroke()
+
+    rCtx.strokeStyle = bright
+      ? 'rgba(124,124,124,0.18)'
+      : 'rgba(182,182,182,0.18)'
+    rCtx.lineWidth = 1
+    rCtx.beginPath()
+    rCtx.moveTo(x, y)
+    rCtx.lineTo(x + len, y)
+    rCtx.stroke()
+
+    hCtx.strokeStyle = bright
+      ? 'rgba(140,140,140,0.16)'
+      : 'rgba(116,116,116,0.16)'
+    hCtx.lineWidth = 1
+    hCtx.beginPath()
+    hCtx.moveTo(x, y)
+    hCtx.lineTo(x + len, y)
+    hCtx.stroke()
   }
 
-  carveSeamH(16, 0, S)
-  carveSeamH(256, 0, S)
-  carveSeamV(16, 0, S)
-  carveSeamV(256, 0, 256)
-  carveSeamH(136, 16, 256)
+  // ===== 4. 装甲板块深缝 + 海洋铁锈与机油垂直流痕 + 边缘高金属度银灰掉漆（Edge Wear）=====
+  const drawArmorSeamWithWear = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    horizontal: boolean,
+  ) => {
+    // 4A. 板块接缝暗影 AO 洗渍 + 向下重力机油/铁锈流痕（仅横缝下方）
+    if (horizontal) {
+      const oilGrad = cCtx.createLinearGradient(0, y1, 0, y1 + 56)
+      oilGrad.addColorStop(0, 'rgba(6, 11, 9, 0.52)')
+      oilGrad.addColorStop(0.45, 'rgba(14, 22, 18, 0.2)')
+      oilGrad.addColorStop(1, 'rgba(14, 22, 18, 0)')
+      cCtx.fillStyle = oilGrad
+      cCtx.fillRect(x1, y1, x2 - x1, 56)
 
-  // 3. 齐平沉头内六角螺栓/铆钉阵列
-  const stampRivet = (cx: number, cy: number, r = 5) => {
-    for (let dy = -r - 1; dy <= r + 1; dy++) {
-      for (let dx = -r - 1; dx <= r + 1; dx++) {
-        const d = Math.hypot(dx, dy)
-        if (d > r + 1) continue
-        const xx = (cx + dx + S) % S
-        const yy = (cy + dy + S) % S
-        const idx = yy * S + xx
-        if (d > r - 1.2) {
-          heightField[idx] -= 0.28 // 沉头环缝
-        } else {
-          heightField[idx] += 0.12 // 螺栓顶面
-          wearField[idx] = Math.max(wearField[idx], 0.45)
-        }
-      }
-    }
-  }
+      // 局部潮湿机油反光带（roughness 降低，光泽更有层次）
+      const wetGrad = rCtx.createLinearGradient(0, y1, 0, y1 + 36)
+      wetGrad.addColorStop(0, 'rgba(92,92,92,0.48)')
+      wetGrad.addColorStop(1, 'rgba(156,156,156,0)')
+      rCtx.fillStyle = wetGrad
+      rCtx.fillRect(x1, y1, x2 - x1, 36)
 
-  for (let x = 40; x < S; x += 56) {
-    stampRivet(x, 30, 4)
-    stampRivet(x, 242, 4)
-    stampRivet(x, 272, 4)
-  }
-
-  // 4. 实战金属裸钢划痕与斑驳掉漆磨损区（消除均匀塑料感的核心细节）
-  for (let i = 0; i < 340; i++) {
-    let sx = rand() * S
-    let sy = rand() * S
-    const angle = (rand() - 0.5) * 1.2
-    const len = 8 + rand() * 38
-    const vx = Math.cos(angle)
-    const vy = Math.sin(angle)
-    const strength = 0.35 + rand() * 0.65
-    for (let step = 0; step < len; step++) {
-      const xx = ((Math.round(sx) % S) + S) % S
-      const yy = ((Math.round(sy) % S) + S) % S
-      const idx = yy * S + xx
-      heightField[idx] -= 0.09 * strength
-      wearField[idx] = Math.min(1, wearField[idx] + 0.75 * strength)
-      sx += vx
-      sy += vy
-    }
-  }
-
-  // 大块边角掉漆磨损簇（供工业橙警戒漆边缘自然剥落露出深枪灰底钢）
-  for (let i = 0; i < 65; i++) {
-    const cx = Math.floor(rand() * S)
-    const cy = Math.floor(rand() * S)
-    const rx = 8 + Math.floor(rand() * 26)
-    const ry = 4 + Math.floor(rand() * 14)
-    for (let dy = -ry; dy <= ry; dy++) {
-      for (let dx = -rx; dx <= rx; dx++) {
-        const normD = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)
-        if (normD > 1) continue
-        const xx = (cx + dx + S) % S
-        const yy = (cy + dy + S) % S
-        wearField[yy * S + xx] = Math.max(
-          wearField[yy * S + xx],
-          (1 - normD) * 0.92,
+      // 若干垂直雨蚀/海盐氧化锈流痕
+      for (let rx = 24; rx < S; rx += 54) {
+        if (rand() < 0.45) continue
+        const rh = 24 + rand() * 78
+        const rw = 3 + rand() * 7
+        const rust = rand() > 0.45
+        const sg = cCtx.createLinearGradient(rx, y1, rx, y1 + rh)
+        sg.addColorStop(
+          0,
+          rust ? 'rgba(108, 52, 24, 0.44)' : 'rgba(6, 12, 10, 0.46)',
         )
+        sg.addColorStop(1, 'rgba(10, 18, 14, 0)')
+        cCtx.fillStyle = sg
+        cCtx.fillRect(rx, y1 + 2, rw, rh)
       }
+    }
+
+    // 4B. 边缘银灰裸钢掉漆（Edge Wear：色图冷钢银灰 + 金属度 245 高金属 + 粗糙度 46 高反光！）
+    const steps = 72
+    for (let i = 0; i < steps; i++) {
+      if (rand() < 0.28) continue
+      const u0 = i / steps
+      const u1 = Math.min(1, u0 + (0.008 + rand() * 0.02))
+      const sx = x1 + (x2 - x1) * u0
+      const sy = y1 + (y2 - y1) * u0
+      const ex = x1 + (x2 - x1) * u1
+      const ey = y1 + (y2 - y1) * u1
+      const side = rand() > 0.5 ? 1 : -1
+      const off = side * (3.2 + rand() * 3.8)
+      const ox = horizontal ? 0 : off
+      const oy = horizontal ? off : 0
+      const w = 1.8 + rand() * 3.2
+
+      cCtx.strokeStyle = `rgba(176, 188, 192, ${0.52 + rand() * 0.36})`
+      cCtx.lineWidth = w
+      cCtx.beginPath()
+      cCtx.moveTo(sx + ox, sy + oy)
+      cCtx.lineTo(ex + ox, ey + oy)
+      cCtx.stroke()
+
+      mCtx.strokeStyle = 'rgb(245,245,245)'
+      mCtx.lineWidth = w + 1.4
+      mCtx.beginPath()
+      mCtx.moveTo(sx + ox, sy + oy)
+      mCtx.lineTo(ex + ox, ey + oy)
+      mCtx.stroke()
+
+      rCtx.strokeStyle = 'rgb(46,46,46)'
+      rCtx.lineWidth = w + 1.4
+      rCtx.beginPath()
+      rCtx.moveTo(sx + ox, sy + oy)
+      rCtx.lineTo(ex + ox, ey + oy)
+      rCtx.stroke()
+
+      hCtx.strokeStyle = 'rgb(154,154,154)'
+      hCtx.lineWidth = w
+      hCtx.beginPath()
+      hCtx.moveTo(sx + ox, sy + oy)
+      hCtx.lineTo(ex + ox, ey + oy)
+      hCtx.stroke()
+    }
+
+    // 4C. 深凹装甲焊缝沟槽（法线清晰下凹 + 沟内深暗哑光）
+    cCtx.strokeStyle = '#060c0a'
+    cCtx.lineWidth = 4.6
+    cCtx.beginPath()
+    cCtx.moveTo(x1, y1)
+    cCtx.lineTo(x2, y2)
+    cCtx.stroke()
+
+    mCtx.strokeStyle = 'rgb(30,30,30)'
+    mCtx.lineWidth = 4.8
+    mCtx.beginPath()
+    mCtx.moveTo(x1, y1)
+    mCtx.lineTo(x2, y2)
+    mCtx.stroke()
+
+    rCtx.strokeStyle = 'rgb(225,225,225)'
+    rCtx.lineWidth = 4.8
+    rCtx.beginPath()
+    rCtx.moveTo(x1, y1)
+    rCtx.lineTo(x2, y2)
+    rCtx.stroke()
+
+    hCtx.strokeStyle = 'rgb(16,16,16)'
+    hCtx.lineWidth = 5.2
+    hCtx.beginPath()
+    hCtx.moveTo(x1, y1)
+    hCtx.lineTo(x2, y2)
+    hCtx.stroke()
+  }
+
+  for (const hy of hSeams) {
+    drawArmorSeamWithWear(0, hy, S, hy, true)
+  }
+  for (const vx of vSeams) {
+    drawArmorSeamWithWear(vx, 0, vx, S, false)
+  }
+  // 工业检修盖板斜切线
+  drawArmorSeamWithWear(340, 256, 412, 328, false)
+  drawArmorSeamWithWear(680, 512, 608, 584, false)
+
+  // ===== 5. 整齐的船厂重工铆钉阵列（法线饱满凸起 + 裸钢高金属度 + 垂直油锈流痕）=====
+  const drawRivet = (rx: number, ry: number) => {
+    const dripH = 18 + rand() * 26
+    const isRust = rand() > 0.62
+    const dg = cCtx.createLinearGradient(rx, ry, rx, ry + dripH)
+    dg.addColorStop(
+      0,
+      isRust ? 'rgba(102, 48, 22, 0.44)' : 'rgba(5, 10, 8, 0.44)',
+    )
+    dg.addColorStop(1, 'rgba(5, 10, 8, 0)')
+    cCtx.fillStyle = dg
+    cCtx.fillRect(rx - 2.4, ry + 2, 4.8, dripH)
+
+    cCtx.fillStyle = '#070e0b'
+    cCtx.beginPath()
+    cCtx.arc(rx, ry, 5.4, 0, Math.PI * 2)
+    cCtx.fill()
+
+    cCtx.fillStyle = '#8b9c96'
+    cCtx.beginPath()
+    cCtx.arc(rx - 0.8, ry - 0.8, 3.4, 0, Math.PI * 2)
+    cCtx.fill()
+
+    mCtx.fillStyle = 'rgb(235,235,235)'
+    mCtx.beginPath()
+    mCtx.arc(rx, ry, 4.0, 0, Math.PI * 2)
+    mCtx.fill()
+
+    rCtx.fillStyle = 'rgb(54,54,54)'
+    rCtx.beginPath()
+    rCtx.arc(rx, ry, 4.0, 0, Math.PI * 2)
+    rCtx.fill()
+
+    hCtx.fillStyle = 'rgb(52,52,52)'
+    hCtx.beginPath()
+    hCtx.arc(rx, ry, 5.8, 0, Math.PI * 2)
+    hCtx.fill()
+    hCtx.fillStyle = 'rgb(248,248,248)'
+    hCtx.beginPath()
+    hCtx.arc(rx, ry, 3.6, 0, Math.PI * 2)
+    hCtx.fill()
+  }
+
+  for (const hy of hSeams) {
+    for (let x = 28; x < S; x += 64) {
+      if (Math.abs(x - 340) < 22 || Math.abs(x - 680) < 22) continue
+      drawRivet(x, (hy + 18) % S)
+      drawRivet(x, (hy - 18 + S) % S)
+    }
+  }
+  for (const vx of vSeams) {
+    for (let y = 48; y < S; y += 64) {
+      if (hSeams.some((hy) => Math.abs(y - hy) < 26)) continue
+      drawRivet((vx + 18) % S, y)
+      drawRivet((vx - 18 + S) % S, y)
     }
   }
 
-  // 5. 生成三张 CanvasTexture（Gunmetal Albedo / Hazard Chipped Orange Albedo / Roughness）
-  const gunCanvas = document.createElement('canvas')
-  gunCanvas.width = S
-  gunCanvas.height = S
-  const gunCtx = gunCanvas.getContext('2d')!
-  const gunImg = gunCtx.createImageData(S, S)
+  // ===== 6. 重工散热排风百叶格栅 + 工业涂装标线（致敬危险流浪者/暴风赤红船厂涂装！）=====
+  const drawVentGrille = (gx: number, gy: number, gw: number, gh: number) => {
+    cCtx.fillStyle = '#09110e'
+    cCtx.fillRect(gx, gy, gw, gh)
+    hCtx.fillStyle = 'rgb(30,30,30)'
+    hCtx.fillRect(gx, gy, gw, gh)
+    rCtx.fillStyle = 'rgb(205,205,205)'
+    rCtx.fillRect(gx, gy, gw, gh)
 
-  const hazCanvas = document.createElement('canvas')
-  hazCanvas.width = S
-  hazCanvas.height = S
-  const hazCtx = hazCanvas.getContext('2d')!
-  const hazImg = hazCtx.createImageData(S, S)
-
-  const rghCanvas = document.createElement('canvas')
-  rghCanvas.width = S
-  rghCanvas.height = S
-  const rghCtx = rghCanvas.getContext('2d')!
-  const rghImg = rghCtx.createImageData(S, S)
-
-  // 6. 同时由高度场中心差分生成切线空间 RGB 法线贴图（细腻锐利不噪杂）
-  const normalData = new Uint8Array(S * S * 4)
-  const normalStrength = 1.55
-
-  for (let y = 0; y < S; y++) {
-    const yUp = ((y - 1 + S) % S) * S
-    const yDn = ((y + 1) % S) * S
-    const yRow = y * S
-
-    for (let x = 0; x < S; x++) {
-      const idx = yRow + x
-      const p4 = idx * 4
-      const h = heightField[idx]
-      const w = wearField[idx]
-
-      // (A) 枪灰装甲钢 Albedo：精密厚重冷炭钢 + 装甲刻线暗槽 + 细腻边缘露钢磨损
-      const seamDarken = h < 0.3 ? 0.52 : 1.0
-      const baseV = (138 + (h - 0.5) * 44) * seamDarken
-      const scratchBoost = w * 46
-      const gr = Math.max(30, Math.min(238, Math.round(baseV * 0.94 + scratchBoost)))
-      const gg = Math.max(32, Math.min(242, Math.round(baseV * 0.98 + scratchBoost)))
-      const gb = Math.max(36, Math.min(248, Math.round(baseV * 1.05 + scratchBoost)))
-      gunImg.data[p4] = gr
-      gunImg.data[p4 + 1] = gg
-      gunImg.data[p4 + 2] = gb
-      gunImg.data[p4 + 3] = 255
-
-      // (B) 工业安全橙斑驳掉漆 Albedo：磨损度 > 0.52 处油漆剥落露出深枪灰底钢！
-      if (w > 0.56 || h < 0.28) {
-        hazImg.data[p4] = Math.round(gr * 0.58)
-        hazImg.data[p4 + 1] = Math.round(gg * 0.58)
-        hazImg.data[p4 + 2] = Math.round(gb * 0.62)
-      } else if (w > 0.42) {
-        // 掉漆边缘浅底漆过渡边
-        hazImg.data[p4] = 232
-        hazImg.data[p4 + 1] = 152
-        hazImg.data[p4 + 2] = 88
-      } else {
-        const paintVar = (h - 0.5) * 45
-        hazImg.data[p4] = Math.max(140, Math.min(245, Math.round(212 + paintVar)))
-        hazImg.data[p4 + 1] = Math.max(55, Math.min(145, Math.round(98 + paintVar * 0.6)))
-        hazImg.data[p4 + 2] = Math.max(15, Math.min(65, Math.round(28 + paintVar * 0.3)))
-      }
-      hazImg.data[p4 + 3] = 255
-
-      // (C) 物理粗糙度：裸钢划痕低粗糙高反射(42/255≈0.16)，缝隙高粗糙哑光(195/255≈0.76)
-      let roughByte = 112 + (0.5 - h) * 95 - w * 68
-      if (h < 0.3) roughByte = 198
-      const rb = Math.max(36, Math.min(225, Math.round(roughByte)))
-      rghImg.data[p4] = rb
-      rghImg.data[p4 + 1] = rb
-      rghImg.data[p4 + 2] = rb
-      rghImg.data[p4 + 3] = 255
-
-      // (D) 切线空间法线计算
-      const xL = (x - 1 + S) % S
-      const xR = (x + 1) % S
-      const dX = (heightField[yRow + xR] - heightField[yRow + xL]) * normalStrength
-      const dY = (heightField[yDn + x] - heightField[yUp + x]) * normalStrength
-      const invLen = 1 / Math.hypot(dX, dY, 1)
-      normalData[p4] = Math.round((-dX * invLen * 0.5 + 0.5) * 255)
-      normalData[p4 + 1] = Math.round((-dY * invLen * 0.5 + 0.5) * 255)
-      normalData[p4 + 2] = Math.round((invLen * 0.5 + 0.5) * 255)
-      normalData[p4 + 3] = 255
+    const slats = 7
+    const step = gh / slats
+    for (let i = 0; i < slats; i++) {
+      const sy = gy + i * step
+      cCtx.fillStyle = '#274037'
+      cCtx.fillRect(gx + 4, sy + 2, gw - 8, step * 0.46)
+      hCtx.fillStyle = 'rgb(220,220,220)'
+      hCtx.fillRect(gx + 4, sy + 2, gw - 8, step * 0.44)
+      rCtx.fillStyle = 'rgb(96,96,96)'
+      rCtx.fillRect(gx + 4, sy + 2, gw - 8, step * 0.44)
     }
   }
+  drawVentGrille(432, 64, 168, 92)
+  drawVentGrille(756, 578, 178, 94)
 
-  gunCtx.putImageData(gunImg, 0, 0)
-  hazCtx.putImageData(hazImg, 0, 0)
-  rghCtx.putImageData(rghImg, 0, 0)
+  // 低饱和军工喷漆检修标识条与微弱掉漆工业标号（绝不花哨，极度提升真实尺寸比例感！）
+  cCtx.save()
+  cCtx.fillStyle = 'rgba(205, 184, 136, 0.34)'
+  cCtx.fillRect(46, 294, 86, 8)
+  cCtx.fillRect(46, 308, 44, 4)
+  cCtx.fillRect(722, 814, 92, 8)
+  cCtx.fillStyle = 'rgba(186, 198, 194, 0.28)'
+  cCtx.font = 'bold 26px Consolas, monospace'
+  cCtx.fillText('MK-IV // GY-01', 48, 344)
+  cCtx.fillText('HT-8400', 722, 852)
+  cCtx.restore()
 
-  const configTex = <T extends THREE.Texture>(tex: T, isSRGB: boolean): T => {
+  // ===== 7. 战损金属划痕（裸露银灰冷钢：高金属度 248 + 高反光 42 + 细凹槽）=====
+  for (let i = 0; i < 110; i++) {
+    const x = rand() * S
+    const y = rand() * S
+    const len = 22 + rand() * 88
+    const ang = (rand() - 0.5) * 0.78
+    const ex = x + Math.cos(ang) * len
+    const ey = y + Math.sin(ang) * len
+
+    cCtx.strokeStyle = 'rgba(182, 194, 196, 0.56)'
+    cCtx.lineWidth = 1.25
+    cCtx.beginPath()
+    cCtx.moveTo(x, y)
+    cCtx.lineTo(ex, ey)
+    cCtx.stroke()
+
+    mCtx.strokeStyle = 'rgb(248,248,248)'
+    mCtx.lineWidth = 1.9
+    mCtx.beginPath()
+    mCtx.moveTo(x, y)
+    mCtx.lineTo(ex, ey)
+    mCtx.stroke()
+
+    rCtx.strokeStyle = 'rgb(42,42,42)'
+    rCtx.lineWidth = 1.9
+    rCtx.beginPath()
+    rCtx.moveTo(x, y)
+    rCtx.lineTo(ex, ey)
+    rCtx.stroke()
+
+    hCtx.strokeStyle = 'rgb(48,48,48)'
+    hCtx.lineWidth = 1.5
+    hCtx.beginPath()
+    hCtx.moveTo(x, y)
+    hCtx.lineTo(ex, ey)
+    hCtx.stroke()
+  }
+
+  // ===== 8. 裸露重金属专用 512×512 细腻机械拉丝贴图（用于枪灰骨架、古青铜、冷钢刀身、重枣面甲）=====
+  const BS = 512
+  const brCan = document.createElement('canvas')
+  brCan.width = BS
+  brCan.height = BS
+  const brCtx = brCan.getContext('2d')!
+  const bhCan = document.createElement('canvas')
+  bhCan.width = BS
+  bhCan.height = BS
+  const bhCtx = bhCan.getContext('2d')!
+
+  brCtx.fillStyle = 'rgb(132,132,132)'
+  brCtx.fillRect(0, 0, BS, BS)
+  bhCtx.fillStyle = 'rgb(128,128,128)'
+  bhCtx.fillRect(0, 0, BS, BS)
+
+  for (let i = 0; i < 950; i++) {
+    const x = rand() * BS
+    const y = rand() * BS
+    const len = 32 + rand() * 140
+    const bright = rand() > 0.48
+    brCtx.strokeStyle = bright
+      ? 'rgba(72,72,72,0.34)'
+      : 'rgba(182,182,182,0.28)'
+    brCtx.lineWidth = 1 + rand() * 1.1
+    brCtx.beginPath()
+    brCtx.moveTo(x, y)
+    brCtx.lineTo(x + len, y)
+    brCtx.stroke()
+
+    bhCtx.strokeStyle = bright
+      ? 'rgba(156,156,156,0.28)'
+      : 'rgba(98,98,98,0.28)'
+    bhCtx.lineWidth = 1
+    bhCtx.beginPath()
+    bhCtx.moveTo(x, y)
+    bhCtx.lineTo(x + len, y)
+    bhCtx.stroke()
+  }
+  // 细腻拉丝微划痕（已移除十字接缝线，确保旋转太极枢轴与浮雕字牌无伪十字线！）
+
+  const aniso = Math.max(4, Math.min(8, maxAnisotropy))
+  const configureTex = (
+    canvas: HTMLCanvasElement,
+    isColor: boolean,
+  ): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas)
     tex.wrapS = THREE.RepeatWrapping
     tex.wrapT = THREE.RepeatWrapping
-    tex.repeat.set(1.5, 1.5)
-    tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace
-    tex.anisotropy = 4
+    tex.anisotropy = aniso
+    if (isColor) {
+      tex.colorSpace = THREE.SRGBColorSpace
+    }
     tex.needsUpdate = true
     return tex
   }
 
-  const gunmetalAlbedo = configTex(new THREE.CanvasTexture(gunCanvas), true)
-  const hazardAlbedo = configTex(new THREE.CanvasTexture(hazCanvas), true)
-  const roughnessMap = configTex(new THREE.CanvasTexture(rghCanvas), false)
-  const normalMap = configTex(
-    new THREE.DataTexture(normalData, S, S, THREE.RGBAFormat),
-    false,
-  )
-  normalMap.generateMipmaps = true
-  normalMap.minFilter = THREE.LinearMipmapLinearFilter
-  normalMap.magFilter = THREE.LinearFilter
-
   return {
-    gunmetalAlbedo,
-    hazardAlbedo,
-    roughnessMap,
-    normalMap,
-    dispose: () => {
-      gunmetalAlbedo.dispose()
-      hazardAlbedo.dispose()
-      roughnessMap.dispose()
-      normalMap.dispose()
-    },
+    colorMap: configureTex(cCan, true),
+    metalnessMap: configureTex(mCan, false),
+    roughnessMap: configureTex(rCan, false),
+    normalMap: bakeNormalMapFromHeightCanvas(hCan, 2.25, aniso),
+    bareMetalNormalMap: bakeNormalMapFromHeightCanvas(bhCan, 1.35, aniso),
+    bareMetalRoughnessMap: configureTex(brCan, false),
   }
 }
 
+/** 预创建柔和径向光晕贴图（零性能开销替代 Bloom） */
+function createRadialGlowTexture(
+  innerRgba: string,
+  midRgba: string,
+  outerRgba: string,
+): THREE.CanvasTexture {
+  const S = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = S
+  canvas.height = S
+  const ctx = canvas.getContext('2d')!
+  const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2)
+  g.addColorStop(0.0, innerRgba)
+  g.addColorStop(0.35, midRgba)
+  g.addColorStop(0.7, outerRgba)
+  g.addColorStop(1.0, 'rgba(0,0,0,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, S, S)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+/** 预创建大刀热能弧形劈斩残影贴图 */
+function createSlashTrailTexture(): THREE.CanvasTexture {
+  const W = 256
+  const H = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  const img = ctx.createImageData(W, H)
+  for (let y = 0; y < H; y++) {
+    const v = y / (H - 1)
+    const radial =
+      Math.pow(v, 1.6) * Math.sin(Math.min(1, v * 1.1) * Math.PI * 0.92)
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1)
+      const along = Math.pow(u, 1.4) * (1 - Math.max(0, (u - 0.92) / 0.08))
+      const alpha = Math.max(0, Math.min(1, radial * along * 1.6))
+      const hot = Math.pow(v * u, 2.0)
+      const p4 = (y * W + x) * 4
+      img.data[p4] = 255
+      img.data[p4 + 1] = Math.round(98 + hot * 148)
+      img.data[p4 + 2] = Math.round(24 + hot * 155)
+      img.data[p4 + 3] = Math.round(alpha * 255)
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+/** 预创建「力劈华山」砸地扩散尘浪冲击光环贴图 */
+function createShockwaveDustTexture(): THREE.CanvasTexture {
+  const S = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = S
+  canvas.height = S
+  const ctx = canvas.getContext('2d')!
+  const c = S / 2
+  const g = ctx.createRadialGradient(c, c, S * 0.24, c, c, S * 0.5)
+  g.addColorStop(0.0, 'rgba(255, 166, 62, 0)')
+  g.addColorStop(0.32, 'rgba(138, 104, 44, 0.22)')
+  g.addColorStop(0.62, 'rgba(255, 134, 32, 0.74)')
+  g.addColorStop(0.78, 'rgba(255, 224, 152, 0.94)')
+  g.addColorStop(0.9, 'rgba(148, 163, 184, 0.42)')
+  g.addColorStop(1.0, 'rgba(148, 163, 184, 0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, S, S)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+/** 预创建柔和地面接触阴影贴图（Contact Shadow） */
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const S = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = S
+  canvas.height = S
+  const ctx = canvas.getContext('2d')!
+  const g = ctx.createRadialGradient(S / 2, S / 2, 16, S / 2, S / 2, S / 2)
+  g.addColorStop(0.0, 'rgba(16, 24, 28, 0.44)')
+  g.addColorStop(0.45, 'rgba(20, 30, 38, 0.22)')
+  g.addColorStop(0.78, 'rgba(30, 41, 59, 0.05)')
+  g.addColorStop(1.0, 'rgba(30, 41, 59, 0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, S, S)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.needsUpdate = true
+  return tex
+}
+
 export interface JaegerMaterialSet {
-  gunmetalDark: THREE.MeshStandardMaterial
-  gunmetalMid: THREE.MeshStandardMaterial
-  gunmetalHeavy: THREE.MeshStandardMaterial
-  machinedSilver: THREE.MeshStandardMaterial
-  innerFrame: THREE.MeshStandardMaterial
-  chromePiston: THREE.MeshStandardMaterial
-  copperHydraulic: THREE.MeshStandardMaterial
-  hazardOrange: THREE.MeshStandardMaterial
-  darkVent: THREE.MeshStandardMaterial
-  reactorRing: THREE.MeshStandardMaterial
-  reactorCenter: THREE.MeshBasicMaterial
-  visorGlow: THREE.MeshBasicMaterial
-  thrusterGlow: THREE.MeshBasicMaterial
-  bladeEdge: THREE.MeshStandardMaterial
-  plasmaGlow: THREE.MeshBasicMaterial
-  /** 与 MAT_SLOT (0..14) 严格对齐的共享材质数组，供合并后的多材质组 Mesh O(1) 绑定 */
+  armorMain: THREE.MeshStandardMaterial
+  armorSecondary: THREE.MeshStandardMaterial
+  oiledGunmetal: THREE.MeshStandardMaterial
+  coldSteel: THREE.MeshStandardMaterial
+  antiqueBronze: THREE.MeshStandardMaterial
+  jujubeRed: THREE.MeshStandardMaterial
+  copperCoil: THREE.MeshStandardMaterial
+  darkCavity: THREE.MeshStandardMaterial
+  plasmaCore: THREE.MeshStandardMaterial
+  visorEmissive: THREE.MeshStandardMaterial
+  bladeEmissive: THREE.MeshStandardMaterial
   paletteArray: THREE.Material[]
   hoverPaletteArray: THREE.Material[]
   selectPaletteArray: THREE.Material[]
-  /** 拓扑线框模式：全部槽位指向同一张无光照幽灵底色材质（零着色开销） */
   ghostPaletteArray: THREE.Material[]
   ghostHoverPaletteArray: THREE.Material[]
   ghostSelectPaletteArray: THREE.Material[]
-  /** 拓扑特征棱线共享材质 */
   edgeLineMaterial: THREE.LineBasicMaterial
-  /** 离子炮能量特效（蓄能球 / 光束 / 推进尾焰）共享材质 */
-  plasmaFxCore: THREE.MeshBasicMaterial
-  plasmaFxHalo: THREE.MeshBasicMaterial
-  thrusterPlume: THREE.MeshBasicMaterial
-  thrusterPlumeCore: THREE.MeshBasicMaterial
-  armorMats: THREE.MeshStandardMaterial[]
+  coreOpticalGlassMat: THREE.MeshStandardMaterial
+  coreHaloShellMat: THREE.MeshBasicMaterial
+  bladeHaloMat: THREE.MeshBasicMaterial
+  reactorGlowSpriteMat: THREE.SpriteMaterial
+  slashTrailMat: THREE.MeshBasicMaterial
+  shockwaveMat: THREE.MeshBasicMaterial
   allMaterials: THREE.Material[]
   dispose: () => void
 }
@@ -313,278 +687,296 @@ function makeHighlightClone(
   return cloned
 }
 
-export function createJaegerMaterials(): JaegerMaterialSet {
-  const maps = createHeavySteelPbrMaps()
-  const normScale = new THREE.Vector2(0.55, 0.55)
-  const subtleNorm = new THREE.Vector2(0.32, 0.32)
+export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
+  const {
+    colorMap,
+    metalnessMap,
+    roughnessMap,
+    normalMap,
+    bareMetalNormalMap,
+    bareMetalRoughnessMap,
+  } = createPacificRimArmorMaps(maxAnisotropy)
 
-  // 0: 主深枪灰轧制重装甲钢（层次清晰、绝不死黑的冷峻重金属色泽）
-  const gunmetalDark = new THREE.MeshStandardMaterial({
-    color: '#6e7b8c',
-    map: maps.gunmetalAlbedo,
-    metalness: 0.84,
-    roughness: 0.34,
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
-    normalScale: normScale,
-    vertexColors: true,
-    envMapIntensity: 1.55,
-  })
+  const coreGlowTex = createRadialGlowTexture(
+    'rgba(255, 246, 214, 0.96)',
+    'rgba(255, 146, 36, 0.65)',
+    'rgba(196, 78, 16, 0.14)',
+  )
+  const slashTrailTex = createSlashTrailTexture()
+  const shockwaveTex = createShockwaveDustTexture()
 
-  // 1: 中阶钛枪灰钢（用于上层斜面胸甲、膝盾、前臂主盾与头盔眉檐，拉开丰富明暗对比）
-  const gunmetalMid = new THREE.MeshStandardMaterial({
-    color: '#8e9bad',
-    map: maps.gunmetalAlbedo,
-    metalness: 0.86,
-    roughness: 0.28,
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
-    normalScale: normScale,
+  // === 1. 主装甲：战舰玄青绿厚漆 + 裸露高反光钢边（metalnessMap 精确区分哑光舰漆 0.34 与裸钢 0.96，彻底根治塑料感！）===
+  const armorMain = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: colorMap,
+    metalness: 1.0, // 由 metalnessMap 驱动：完整漆面 0.34，掉漆/划痕/铆钉 0.96！
+    metalnessMap,
+    roughness: 1.0, // 由 roughnessMap 驱动：哑光漆 0.61，机油 0.37，裸钢 0.18！
+    roughnessMap,
+    normalMap,
+    normalScale: new THREE.Vector2(1.18, 1.18),
+    transparent: false,
+    depthWrite: true,
     vertexColors: true,
     envMapIntensity: 1.65,
   })
 
-  // 2: 深炭锻钢（用于重型战靴底座、推进器下段、装甲内衬层）
-  const gunmetalHeavy = new THREE.MeshStandardMaterial({
-    color: '#505a68',
-    map: maps.gunmetalAlbedo,
-    metalness: 0.82,
-    roughness: 0.38,
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
-    normalScale: normScale,
+  // === 2. 次级装甲：更深沉战舰玄青钢板 ===
+  const armorSecondary = new THREE.MeshStandardMaterial({
+    color: '#c2d1cb',
+    map: colorMap,
+    metalness: 1.0,
+    metalnessMap,
+    roughness: 0.96,
+    roughnessMap,
+    normalMap,
+    normalScale: new THREE.Vector2(1.12, 1.12),
+    transparent: false,
+    depthWrite: true,
     vertexColors: true,
-    envMapIntensity: 1.45,
+    envMapIntensity: 1.55,
   })
 
-  // 3: CNC 机加工亮银合金（核心护环、转轴轴承圈、前臂滑轨、散热鳍片）
-  const machinedSilver = new THREE.MeshStandardMaterial({
-    color: '#c8d2df',
-    map: maps.gunmetalAlbedo,
+  // === 3. 裸露骨架、粗大液压缸、长髯骨节与大刀八棱柄：重油污枪灰钢（高反光拉丝重金属）===
+  const oiledGunmetal = new THREE.MeshStandardMaterial({
+    color: '#252b34',
     metalness: 0.92,
-    roughness: 0.21,
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
-    normalScale: subtleNorm,
+    roughness: 0.56, // × bareMetalRoughnessMap (0.52 均值) ≈ 0.29，拉丝处低至 0.16！
+    roughnessMap: bareMetalRoughnessMap,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.72, 0.72),
+    transparent: false,
+    depthWrite: true,
     vertexColors: true,
     envMapIntensity: 1.85,
   })
 
-  // 4: 内部高强度深灰碳钢骨架
-  const innerFrame = new THREE.MeshStandardMaterial({
-    color: '#39414d',
-    map: maps.gunmetalAlbedo,
-    metalness: 0.78,
-    roughness: 0.44,
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
-    normalScale: subtleNorm,
-    vertexColors: true,
-    envMapIntensity: 1.35,
-  })
-
-  // 5: 镜面精磨镀铬液压活塞芯杆
-  const chromePiston = new THREE.MeshStandardMaterial({
-    color: '#e5ecf4',
-    metalness: 0.99,
-    roughness: 0.11,
-    vertexColors: true,
-    envMapIntensity: 2.2,
-  })
-
-  // 6: 工业阳极古铜橙液压外缸筒（参考图肩部/上臂特写标志性金属橙铜液压套筒）
-  const copperHydraulic = new THREE.MeshStandardMaterial({
-    color: '#d87a32',
-    map: maps.gunmetalAlbedo,
-    metalness: 0.93,
-    roughness: 0.27,
-    roughnessMap: maps.roughnessMap,
-    vertexColors: true,
-    envMapIntensity: 1.9,
-  })
-
-  // 7: 做旧斑驳掉漆工业安全橙警戒钢板（绝非干净塑料橙！）
-  const hazardOrange = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    map: maps.hazardAlbedo,
-    metalness: 0.66,
-    roughness: 0.44,
-    roughnessMap: maps.roughnessMap,
-    normalMap: maps.normalMap,
-    normalScale: normScale,
-    vertexColors: true,
-    envMapIntensity: 1.45,
-  })
-
-  // 8: 深黑液压波纹软管与进气百叶暗腔
-  const darkVent = new THREE.MeshStandardMaterial({
-    color: '#0e1217',
-    metalness: 0.55,
-    roughness: 0.68,
-    vertexColors: true,
-    envMapIntensity: 0.85,
-  })
-
-  // 9..13: 工业受控自发光（仅限核芯、狭长面罩、双推进器涡轮内腔、热能刃口）
-  const reactorRing = new THREE.MeshStandardMaterial({
-    color: '#2a1306',
-    emissive: '#ff6e12',
-    emissiveIntensity: 0,
-    metalness: 0.55,
-    roughness: 0.22,
-  })
-
-  const reactorCenter = new THREE.MeshBasicMaterial({
-    color: '#2a1306',
-  })
-
-  const visorGlow = new THREE.MeshBasicMaterial({
-    color: '#2a1306',
-  })
-
-  const thrusterGlow = new THREE.MeshBasicMaterial({
-    color: '#2a1306',
-  })
-
-  const bladeEdge = new THREE.MeshStandardMaterial({
-    color: '#9aa5b4',
-    emissive: '#ff6a10',
-    emissiveIntensity: 0,
-    metalness: 0.95,
-    roughness: 0.18,
+  // === 4. 冷钢弯月刀身、镀铬液压活塞杆与 16 叶钛钢涡轮扇叶 ===
+  const coldSteel = new THREE.MeshStandardMaterial({
+    color: '#b6c2ce',
+    metalness: 0.96,
+    roughness: 0.42, // × bareMetalRoughnessMap ≈ 0.21 锋利冷钢高光！
+    roughnessMap: bareMetalRoughnessMap,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    transparent: false,
+    depthWrite: true,
     vertexColors: true,
     envMapIntensity: 2.0,
   })
 
-  // 14: 离子炮等离子线圈（冷青色受控自发光）
-  const plasmaGlow = new THREE.MeshBasicMaterial({
-    color: '#0b1c24',
+  // === 5. 锻造古青铜金：冲天盔冠/凤翅/兽首吞肩/护心镜/龙首护手（沉稳锻造青铜金，严禁亮黄！）===
+  const antiqueBronze = new THREE.MeshStandardMaterial({
+    color: '#9b7738',
+    metalness: 0.9,
+    roughness: 0.54, // × bareMetalRoughnessMap ≈ 0.28 沉稳古铜锻造光泽！
+    roughnessMap: bareMetalRoughnessMap,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.68, 0.68),
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    envMapIntensity: 1.82,
   })
 
-  // 严格对应 MAT_SLOT 0..14 顺序
+  // === 6. 关公“重枣面”与机械披风内衬（参考暴风赤红金属深朱红漆面质感）===
+  const jujubeRed = new THREE.MeshStandardMaterial({
+    color: '#7a1919',
+    metalness: 0.54,
+    roughness: 0.64,
+    roughnessMap: bareMetalRoughnessMap,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.58, 0.58),
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    envMapIntensity: 1.48,
+  })
+
+  // === 7. 胸口反应堆深腔电磁感应紫铜线圈 ===
+  const copperCoil = new THREE.MeshStandardMaterial({
+    color: '#8f3a26',
+    metalness: 0.92,
+    roughness: 0.34,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    envMapIntensity: 1.65,
+  })
+
+  // === 8. 深暗反应堆内壁与散热排风腔 ===
+  const darkCavity = new THREE.MeshStandardMaterial({
+    color: '#0e1318',
+    metalness: 0.65,
+    roughness: 0.62,
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    envMapIntensity: 0.65,
+  })
+
+  // === 9~11. 自发光核心、丹凤眼与等离子热能刀刃 ===
+  const plasmaCore = new THREE.MeshStandardMaterial({
+    color: '#fff6da',
+    emissive: '#ff8e1e',
+    emissiveIntensity: 3.5,
+    metalness: 0.05,
+    roughness: 0.1,
+    toneMapped: false,
+  })
+
+  const visorEmissive = new THREE.MeshStandardMaterial({
+    color: '#fff7d4',
+    emissive: '#ffb020',
+    emissiveIntensity: 3.4,
+    metalness: 0.08,
+    roughness: 0.1,
+    toneMapped: false,
+  })
+
+  const bladeEmissive = new THREE.MeshStandardMaterial({
+    color: '#ffe6bd',
+    emissive: '#ff5c10',
+    emissiveIntensity: 3.2,
+    metalness: 0.15,
+    roughness: 0.15,
+    toneMapped: false,
+  })
+
+  // 胸口核能涡轮炉高反光弧形光学防护罩（通透低雾度，绝不糊化机械八卦与太极 S 曲线！）
+  const coreOpticalGlassMat = new THREE.MeshStandardMaterial({
+    color: '#dce9f5',
+    metalness: 0.24,
+    roughness: 0.05,
+    envMapIntensity: 2.6,
+    transparent: true,
+    opacity: 0.12,
+    depthWrite: false,
+  })
+
+  const coreHaloShellMat = new THREE.MeshBasicMaterial({
+    color: '#ff982e',
+    transparent: true,
+    opacity: 0.34,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })
+
+  const bladeHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ff6f1a',
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+
+  const reactorGlowSpriteMat = new THREE.SpriteMaterial({
+    map: coreGlowTex,
+    color: '#ffb44c',
+    transparent: true,
+    opacity: 0.54,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  })
+
+  const slashTrailMat = new THREE.MeshBasicMaterial({
+    map: slashTrailTex,
+    color: '#ff8e28',
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+
+  const shockwaveMat = new THREE.MeshBasicMaterial({
+    map: shockwaveTex,
+    color: '#ffb35c',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+
   const paletteArray: THREE.Material[] = [
-    gunmetalDark,
-    gunmetalMid,
-    gunmetalHeavy,
-    machinedSilver,
-    innerFrame,
-    chromePiston,
-    copperHydraulic,
-    hazardOrange,
-    darkVent,
-    reactorRing,
-    reactorCenter,
-    visorGlow,
-    thrusterGlow,
-    bladeEdge,
-    plasmaGlow,
+    armorMain,
+    armorSecondary,
+    oiledGunmetal,
+    coldSteel,
+    antiqueBronze,
+    jujubeRed,
+    copperCoil,
+    darkCavity,
+    plasmaCore,
+    visorEmissive,
+    bladeEmissive,
   ]
 
   const hoverPaletteArray = paletteArray.map((m) =>
-    makeHighlightClone(m, '#ff9234', 0.28),
+    makeHighlightClone(m, '#52786a', 0.16),
   )
   const selectPaletteArray = paletteArray.map((m) =>
-    makeHighlightClone(m, '#ff6812', 0.56),
+    makeHighlightClone(m, '#9a6b1e', 0.34),
   )
 
-  const armorMats = [
-    gunmetalDark,
-    gunmetalMid,
-    gunmetalHeavy,
-    machinedSilver,
-    hazardOrange,
-  ]
-
-  const ghostMat = new THREE.MeshBasicMaterial({
-    color: '#e4e9f0',
+  const ghostBaseMat = new THREE.MeshBasicMaterial({
+    color: '#e2e8f0',
     polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
+    polygonOffsetFactor: 1.5,
+    polygonOffsetUnits: 1.5,
   })
   const ghostHoverMat = new THREE.MeshBasicMaterial({
-    color: '#ffd9b8',
+    color: '#bbf7d0',
     polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
+    polygonOffsetFactor: 1.5,
+    polygonOffsetUnits: 1.5,
   })
   const ghostSelectMat = new THREE.MeshBasicMaterial({
-    color: '#ffbf8a',
+    color: '#fde68a',
     polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
+    polygonOffsetFactor: 1.5,
+    polygonOffsetUnits: 1.5,
   })
-  const ghostPaletteArray = paletteArray.map(() => ghostMat)
+
+  const ghostPaletteArray = paletteArray.map(() => ghostBaseMat)
   const ghostHoverPaletteArray = paletteArray.map(() => ghostHoverMat)
   const ghostSelectPaletteArray = paletteArray.map(() => ghostSelectMat)
 
   const edgeLineMaterial = new THREE.LineBasicMaterial({
-    color: '#334155',
-    transparent: true,
-    opacity: 0.82,
+    color: '#1b332a',
   })
 
-  const plasmaFxCore = new THREE.MeshBasicMaterial({
-    color: '#effdff',
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    toneMapped: false,
-  })
-  const plasmaFxHalo = new THREE.MeshBasicMaterial({
-    color: '#22c3ee',
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-  })
-  const thrusterPlume = new THREE.MeshBasicMaterial({
-    color: '#ff7b1c',
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-  })
-  const thrusterPlumeCore = new THREE.MeshBasicMaterial({
-    color: '#fff6d8',
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-  })
-
-  const allMaterials = [
+  const allMaterials: THREE.Material[] = [
     ...paletteArray,
     ...hoverPaletteArray,
     ...selectPaletteArray,
-    ghostMat,
+    ghostBaseMat,
     ghostHoverMat,
     ghostSelectMat,
     edgeLineMaterial,
-    plasmaFxCore,
-    plasmaFxHalo,
-    thrusterPlume,
-    thrusterPlumeCore,
+    coreOpticalGlassMat,
+    coreHaloShellMat,
+    bladeHaloMat,
+    reactorGlowSpriteMat,
+    slashTrailMat,
+    shockwaveMat,
   ]
 
   return {
-    gunmetalDark,
-    gunmetalMid,
-    gunmetalHeavy,
-    machinedSilver,
-    innerFrame,
-    chromePiston,
-    copperHydraulic,
-    hazardOrange,
-    darkVent,
-    reactorRing,
-    reactorCenter,
-    visorGlow,
-    thrusterGlow,
-    bladeEdge,
-    plasmaGlow,
+    armorMain,
+    armorSecondary,
+    oiledGunmetal,
+    coldSteel,
+    antiqueBronze,
+    jujubeRed,
+    copperCoil,
+    darkCavity,
+    plasmaCore,
+    visorEmissive,
+    bladeEmissive,
     paletteArray,
     hoverPaletteArray,
     selectPaletteArray,
@@ -592,128 +984,90 @@ export function createJaegerMaterials(): JaegerMaterialSet {
     ghostHoverPaletteArray,
     ghostSelectPaletteArray,
     edgeLineMaterial,
-    plasmaFxCore,
-    plasmaFxHalo,
-    thrusterPlume,
-    thrusterPlumeCore,
-    armorMats,
+    coreOpticalGlassMat,
+    coreHaloShellMat,
+    bladeHaloMat,
+    reactorGlowSpriteMat,
+    slashTrailMat,
+    shockwaveMat,
     allMaterials,
     dispose: () => {
-      maps.dispose()
+      colorMap.dispose()
+      metalnessMap.dispose()
+      roughnessMap.dispose()
+      normalMap.dispose()
+      bareMetalNormalMap.dispose()
+      bareMetalRoughnessMap.dispose()
+      coreGlowTex.dispose()
+      slashTrailTex.dispose()
+      shockwaveTex.dispose()
       allMaterials.forEach((m) => m.dispose())
     },
   }
 }
 
-export function setCutawayMode(set: JaegerMaterialSet, enabled: boolean) {
-  const armorIndices = [0, 1, 2, 3, 7]
-  for (const idx of armorIndices) {
-    for (const arr of [
-      set.paletteArray,
-      set.hoverPaletteArray,
-      set.selectPaletteArray,
-    ]) {
-      const m = arr[idx]
+export function setCutawayMode(mats: JaegerMaterialSet, cutaway: boolean) {
+  const outerIndices = [0, 1, 4, 5]
+  for (const idx of outerIndices) {
+    const base = mats.paletteArray[idx]
+    const hov = mats.hoverPaletteArray[idx]
+    const sel = mats.selectPaletteArray[idx]
+    for (const m of [base, hov, sel]) {
       if (m instanceof THREE.MeshStandardMaterial) {
-        m.transparent = enabled
-        m.opacity = enabled ? 0.18 : 1.0
-        m.depthWrite = !enabled
+        m.transparent = cutaway
+        m.opacity = cutaway ? 0.24 : 1.0
+        m.depthWrite = !cutaway
         m.needsUpdate = true
       }
     }
   }
 }
 
-/**
- * 拓扑特征棱线缓存：每个合并几何体只在首次需要时（或开机后空闲时段）提取一次 28° 特征棱，
- * 取代 material.wireframe 的全三角形 GL_LINES 绘制（后者会让线段数暴涨 3 倍并逐帧重算索引而卡死）。
- */
-const edgeCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
-
-export function getFeatureEdges(
-  geometry: THREE.BufferGeometry,
-): THREE.BufferGeometry {
-  let edges = edgeCache.get(geometry)
-  if (!edges) {
-    edges = new THREE.EdgesGeometry(geometry, 28)
-    edgeCache.set(geometry, edges)
-  }
-  return edges
-}
-
-export function hasFeatureEdges(geometry: THREE.BufferGeometry): boolean {
-  return edgeCache.has(geometry)
-}
-
-const OFF_ORANGE = new THREE.Color('#241106')
-const ON_ORANGE = new THREE.Color('#ff7214')
-const HOT_CORE = new THREE.Color('#ffebc2')
-const VISOR_ORANGE = new THREE.Color('#ff821e')
-const THRUSTER_ORANGE = new THREE.Color('#ff6c10')
-const PLASMA_OFF = new THREE.Color('#0b1c24')
-const PLASMA_IDLE = new THREE.Color('#1a7f9c')
-const PLASMA_HOT = new THREE.Color('#c9f6ff')
-
 export function updateGlowVisuals(
-  set: JaegerMaterialSet,
-  coreIgnite: number,
+  mats: JaegerMaterialSet,
+  coreIgnition: number,
   pulse: number,
   sensorGlow: number,
   bladeHeat: number,
-  plasmaArmed = 0,
-  plasmaCharge = 0,
-  plasmaFire = 0,
-  thrustBoost = 0,
-  plumeFlicker = 1,
+  flashBoost: number,
+  slashOpacity: number,
+  shockwaveOpacity: number,
 ) {
-  set.reactorRing.emissiveIntensity = coreIgnite * 3.5 * pulse
-  set.reactorRing.color.copy(OFF_ORANGE).lerp(ON_ORANGE, coreIgnite)
-  set.reactorCenter.color.copy(OFF_ORANGE).lerp(HOT_CORE, coreIgnite)
-  set.visorGlow.color.copy(OFF_ORANGE).lerp(VISOR_ORANGE, sensorGlow)
-  set.thrusterGlow.color
-    .copy(OFF_ORANGE)
-    .lerp(THRUSTER_ORANGE, sensorGlow)
-    .lerp(HOT_CORE, thrustBoost * 0.7)
-  set.plasmaGlow.color
-    .copy(PLASMA_OFF)
-    .lerp(PLASMA_IDLE, plasmaArmed)
-    .lerp(PLASMA_HOT, plasmaCharge)
-  set.bladeEdge.emissiveIntensity = bladeHeat * 2.2 * pulse
+  mats.plasmaCore.emissiveIntensity =
+    (0.2 + 3.4 * coreIgnition + flashBoost * 1.4) * pulse
+  mats.visorEmissive.emissiveIntensity =
+    (0.25 + 2.9 * sensorGlow + flashBoost * 0.7) * (0.94 + 0.06 * pulse)
+  mats.bladeEmissive.emissiveIntensity =
+    0.55 + 2.65 * bladeHeat + flashBoost * 1.5
+  mats.coreHaloShellMat.opacity =
+    Math.min(0.68, 0.28 * coreIgnition + flashBoost * 0.24) * pulse
+  mats.reactorGlowSpriteMat.opacity =
+    Math.min(0.56, 0.34 * coreIgnition + flashBoost * 0.22) * pulse
+  mats.bladeHaloMat.opacity = Math.min(0.55, 0.14 + 0.24 * bladeHeat)
+  mats.slashTrailMat.opacity = Math.min(0.88, Math.max(0, slashOpacity * 0.85))
+  mats.shockwaveMat.opacity = Math.min(
+    0.9,
+    Math.max(0, shockwaveOpacity * 0.88),
+  )
+}
 
-  // 离子炮能量球/光束与推进过载尾焰透明度同步更新
-  const fxReady = plasmaArmed > 0.7
-  set.plasmaFxCore.opacity = fxReady
-    ? Math.min(0.95, 0.25 + plasmaCharge * 0.55 + plasmaFire * 0.3)
-    : 0
-  set.plasmaFxHalo.opacity = fxReady
-    ? Math.min(0.65, 0.12 + plasmaCharge * 0.3 + plasmaFire * 0.35)
-    : 0
-  set.thrusterPlume.opacity =
-    thrustBoost > 0.05 ? Math.min(0.84, thrustBoost * plumeFlicker) : 0
-  set.thrusterPlumeCore.opacity =
-    thrustBoost > 0.05 ? Math.min(0.95, thrustBoost * (plumeFlicker + 0.12)) : 0
+const featureEdgeCache = new WeakMap<
+  THREE.BufferGeometry,
+  THREE.EdgesGeometry
+>()
 
-  // 同步克隆调色板中的自发光槽位 (9..13)
-  const syncStdSlot = (slot: number, minHover: number, minSelect: number) => {
-    const base = set.paletteArray[slot] as THREE.MeshStandardMaterial
-    const h = set.hoverPaletteArray[slot] as THREE.MeshStandardMaterial
-    const s = set.selectPaletteArray[slot] as THREE.MeshStandardMaterial
-    h.color.copy(base.color)
-    s.color.copy(base.color)
-    h.emissiveIntensity = Math.max(base.emissiveIntensity, minHover)
-    s.emissiveIntensity = Math.max(base.emissiveIntensity, minSelect)
+export function getFeatureEdges(
+  geometry: THREE.BufferGeometry,
+  thresholdAngle = 30,
+): THREE.EdgesGeometry {
+  let cached = featureEdgeCache.get(geometry)
+  if (!cached) {
+    cached = new THREE.EdgesGeometry(geometry, thresholdAngle)
+    featureEdgeCache.set(geometry, cached)
   }
+  return cached
+}
 
-  syncStdSlot(9, 0.35, 0.65)
-  syncStdSlot(13, 0.3, 0.6)
-
-  for (const slot of [10, 11, 12, 14]) {
-    const base = set.paletteArray[slot] as THREE.MeshBasicMaterial
-    ;(set.hoverPaletteArray[slot] as THREE.MeshBasicMaterial).color.copy(
-      base.color,
-    )
-    ;(set.selectPaletteArray[slot] as THREE.MeshBasicMaterial).color.copy(
-      base.color,
-    )
-  }
+export function hasFeatureEdges(geometry: THREE.BufferGeometry): boolean {
+  return featureEdgeCache.has(geometry)
 }

@@ -14,8 +14,8 @@ body,
 
 body {
   overflow: hidden;
-  background: #edf1f6;
-  color: #0f172a;
+  background: linear-gradient(180deg, #f0f3f7 0%, #eaedf1 55%, #dde3ea 100%);
+  color: #1e293b;
   font-family:
     'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -29,107 +29,90 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 所有自定义工程面板样式严格归入 @layer components，防止在 Tailwind v4 中覆盖 bg-* 工具类导致激活按钮白字白底消失！ */
+/* 亮灰白工业影棚（#eaedf1）现代工程面板（禁用高开销 backdrop-filter，稳保 60FPS！） */
 @layer components {
-  /* 严谨重工精密仪器面板：零 backdrop-filter 模糊开销，确保 120 FPS 零合成瓶颈 */
-  .eng-panel {
-    background: rgba(249, 251, 254, 0.96);
-    border: 1px solid rgba(15, 23, 42, 0.18);
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  .studio-card {
+    background: rgba(255, 255, 255, 0.93);
+    color: #1e293b;
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    box-shadow:
+      0 8px 26px rgba(15, 23, 42, 0.08),
+      0 1px 3px rgba(15, 23, 42, 0.05);
   }
 
-  .eng-panel-dark {
-    background: #1b212a;
-    color: #f8fafc;
-    border: 1px solid #0f141a;
+  .studio-pill {
+    background: rgba(255, 255, 255, 0.95);
+    color: #1e293b;
+    border: 1px solid rgba(148, 163, 184, 0.5);
+    box-shadow:
+      0 10px 30px rgba(15, 23, 42, 0.1),
+      0 2px 6px rgba(15, 23, 42, 0.05);
   }
 
-  /* 稳定抗抖动导航按钮（统一字重 + 成对前景/背景高对比度，点击与悬停永不移位、文字永不消失） */
-  .eng-nav-btn {
+  /* 顶部固定工程导航总控按钮（零抖动、高对比激活态、严禁悬停白字白底！） */
+  .nav-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    height: 31px;
-    padding: 0 9px;
+    gap: 5px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
     font-size: 11.5px;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
     flex-shrink: 0;
-    background: rgba(249, 251, 254, 0.96);
-    color: #1e293b;
-    border: 1px solid rgba(15, 23, 42, 0.18);
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+    background: rgba(255, 255, 255, 0.94);
+    color: #334155;
+    border: 1px solid rgba(148, 163, 184, 0.48);
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease;
   }
 
-  .eng-nav-btn:hover:not(:disabled) {
-    background: #e2e8f0;
+  .nav-btn:hover:not(:disabled) {
+    background: #ffffff;
     color: #0f172a;
-    border-color: rgba(15, 23, 42, 0.34);
+    border-color: #64748b;
   }
 
-  .eng-nav-btn:disabled {
+  .nav-btn:disabled {
     opacity: 0.42;
     cursor: not-allowed;
   }
 
-  .eng-nav-btn.eng-nav-btn-dark,
-  .eng-nav-btn.eng-nav-btn-dark:hover:not(:disabled) {
-    background: #1b212a;
+  .nav-btn.nav-btn-jade,
+  .nav-btn.nav-btn-jade:hover:not(:disabled) {
+    background: #1b332a;
     color: #ffffff;
-    border-color: #0f141a;
+    border-color: #1b332a;
   }
 
-  .eng-nav-btn.eng-nav-btn-dark:hover:not(:disabled) {
-    background: #283240;
-  }
-
-  .eng-nav-btn.eng-nav-btn-orange,
-  .eng-nav-btn.eng-nav-btn-orange:hover:not(:disabled) {
-    background: #d96b1f;
+  .nav-btn.nav-btn-bronze,
+  .nav-btn.nav-btn-bronze:hover:not(:disabled) {
+    background: #8a682c;
     color: #ffffff;
-    border-color: #b85614;
+    border-color: #8a682c;
   }
 
-  .eng-nav-btn.eng-nav-btn-orange:hover:not(:disabled) {
-    background: #c25c15;
-  }
-
-  .eng-nav-btn.eng-nav-btn-cyan,
-  .eng-nav-btn.eng-nav-btn-cyan:hover:not(:disabled) {
-    background: #0e7490;
+  .nav-btn.nav-btn-red,
+  .nav-btn.nav-btn-red:hover:not(:disabled) {
+    background: #6b1414;
     color: #ffffff;
-    border-color: #08586e;
+    border-color: #6b1414;
   }
 
-  .eng-nav-btn.eng-nav-btn-cyan:hover:not(:disabled) {
-    background: #0c627a;
-  }
-
-  .eng-nav-btn.eng-nav-btn-emerald,
-  .eng-nav-btn.eng-nav-btn-emerald:hover:not(:disabled) {
-    background: #ecfdf5;
-    color: #047857;
-    border-color: #059669;
-  }
-
-  .eng-nav-btn.eng-nav-btn-emerald:hover:not(:disabled) {
-    background: #d1fae5;
-    color: #065f46;
-  }
-
-  /* 分段切换胶囊内部选项（零抖动 + 悬停保白字高对比） */
-  .eng-seg-btn {
+  /* 底部极简胶囊按钮 */
+  .pill-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    height: 25px;
-    padding: 0 8px;
-    font-size: 11.5px;
+    gap: 5px;
+    height: 33px;
+    padding: 0 13px;
+    border-radius: 9999px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
@@ -137,68 +120,43 @@ body {
     color: #475569;
     background: transparent;
     cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: background-color 140ms ease, color 140ms ease;
   }
 
-  .eng-seg-btn:hover {
-    color: #0f172a;
+  .pill-btn:hover {
     background: rgba(15, 23, 42, 0.06);
+    color: #0f172a;
   }
 
-  .eng-seg-btn.eng-seg-btn-dark,
-  .eng-seg-btn.eng-seg-btn-dark:hover {
-    background: #1b212a;
+  .pill-btn.pill-btn-jade,
+  .pill-btn.pill-btn-jade:hover {
+    background: #1b332a;
     color: #ffffff;
   }
 
-  .eng-seg-btn.eng-seg-btn-orange,
-  .eng-seg-btn.eng-seg-btn-orange:hover {
-    background: #d96b1f;
+  .pill-btn.pill-btn-bronze,
+  .pill-btn.pill-btn-bronze:hover {
+    background: #8a682c;
     color: #ffffff;
   }
 
-  .eng-seg-btn.eng-seg-btn-cyan,
-  .eng-seg-btn.eng-seg-btn-cyan:hover {
-    background: #0e7490;
+  .pill-btn.pill-btn-red,
+  .pill-btn.pill-btn-red:hover {
+    background: #6b1414;
     color: #ffffff;
-  }
-
-  /* 四角工程准星刻度装饰 */
-  .eng-corners {
-    position: relative;
-  }
-  .eng-corners::before,
-  .eng-corners::after {
-    content: '';
-    position: absolute;
-    width: 7px;
-    height: 7px;
-    pointer-events: none;
-  }
-  .eng-corners::before {
-    top: -1px;
-    left: -1px;
-    border-top: 2px solid #d96b1f;
-    border-left: 2px solid #d96b1f;
-  }
-  .eng-corners::after {
-    bottom: -1px;
-    right: -1px;
-    border-bottom: 2px solid #1b212a;
-    border-right: 2px solid #1b212a;
   }
 }
 
-/* 细窄工业滚动条 */
-.eng-scroll::-webkit-scrollbar {
+.studio-scroll::-webkit-scrollbar {
   width: 5px;
 }
-.eng-scroll::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.04);
+.studio-scroll::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.14);
 }
-.eng-scroll::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.22);
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.42);
+  border-radius: 999px;
 }
-.eng-scroll::-webkit-scrollbar-thumb:hover {
-  background: #d96b1f;
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: #475569;
 }
