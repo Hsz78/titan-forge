@@ -27,3 +27,4 @@ dist-ssr
 _shots/
 .workbuddy/
 _*.mjs
+.wbapp_*.genie

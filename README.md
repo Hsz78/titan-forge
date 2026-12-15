@@ -6,13 +6,13 @@
 
 React 19 · TypeScript · Three.js（React Three Fiber / Drei / BVH）· Vite
 
-[![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-GitHub%20Pages-1b332a?style=for-the-badge&logo=githubpages&logoColor=white)](https://hsz78.github.io/titan-forge/)
+[![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-%E7%AB%8B%E5%8D%B3%E8%BF%9B%E5%85%A5-1b332a?style=for-the-badge)](https://wusheng-mecha.app.workbuddy.host/?sharecode=JA57CT7VSH)
 [![License](https://img.shields.io/badge/License-MIT-c8a35a?style=for-the-badge)](./LICENSE)
 [![React](https://img.shields.io/badge/React-19-20232a?style=for-the-badge&logo=react&logoColor=61dafb)](https://react.dev/)
 [![Three.js](https://img.shields.io/badge/Three.js-r187-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646cff?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 
-[**🚀 在线体验**](https://hsz78.github.io/titan-forge/) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/Hsz78/titan-forge/issues)
+[**🚀 在线体验**](https://wusheng-mecha.app.workbuddy.host/?sharecode=JA57CT7VSH) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/Hsz78/titan-forge/issues)
 
 </div>
 
@@ -42,7 +42,7 @@ React 19 · TypeScript · Three.js（React Three Fiber / Drei / BVH）· Vite
 
 **GY-001 "Wusheng"** is a fully procedural 22.5 m Guan Yu–inspired heavy mecha built with **React 19 + TypeScript + Three.js (React Three Fiber)**. Every armor plate, dragon head, guandao blade, crown feather, mechanical beard strand, PBR texture and studio environment map is generated in code — no external 3D assets.
 
-Highlights: cinematic 7-stage assembly intro, 29 inspectable modules with exploded/cutaway/wireframe views, 13 camera presets, and 4 martial-arts action showcases driven by analytic two-bone arm IK and spring-damped secondary motion. Try it live on [GitHub Pages](https://hsz78.github.io/titan-forge/).
+Highlights: cinematic 7-stage assembly intro, 29 inspectable modules with exploded/cutaway/wireframe views, 13 camera presets, and 4 martial-arts action showcases driven by analytic two-bone arm IK and spring-damped secondary motion. Try it live: [online demo](https://wusheng-mecha.app.workbuddy.host/?sharecode=JA57CT7VSH).
 
 </details>
 
@@ -137,7 +137,7 @@ npm run dev      # 打开 http://localhost:5173
 | `src/App.tsx` | 零重渲染 DOM Ref HUD（悬停卡 / 遥测 / 招式卡），`scaleX` GPU 进度轨 |
 | `src/dev/` | 隔离预览入口：`/headpreview.html` 多机位头部检视；`/preview.html?part=dragon&view=iso` 单件零件预览 |
 
-**部署**：推送到 `main` 分支后，GitHub Actions（`.github/workflows/deploy-pages.yml`）会自动执行 `npm ci && npm run build` 并将 `dist/` 发布到 GitHub Pages（项目页需将仓库 Pages Source 设为 **GitHub Actions**；构建时通过 `VITE_BASE=titan-forge` 注入子路径）。本地构建仍使用根路径 `/`。
+**部署**：在线体验站点由生产构建（`dist/`）静态托管发布。仓库同时提供可选的 GitHub Pages 工作流 `.github/workflows/deploy-pages.yml`：在仓库 **Settings → Pages → Build and deployment** 将 Source 设为 **GitHub Actions**，并在 Actions 页手动运行 **Deploy to GitHub Pages** 即可发布到 `https://hsz78.github.io/titan-forge/`（构建时通过 `VITE_BASE=titan-forge` 注入子路径；本地构建默认使用根路径 `/`）。
 
 ---
 
@@ -145,7 +145,7 @@ npm run dev      # 打开 http://localhost:5173
 
 ```text
 titan-forge/
-├── .github/workflows/deploy-pages.yml   # 自动构建并部署 GitHub Pages
+├── .github/workflows/deploy-pages.yml   # 可选：手动构建并部署 GitHub Pages
 ├── docs/screenshots/                    # README 展示截图与 360° 转台 GIF
 ├── public/                              # favicon / 图标 / 模型资源目录
 ├── scripts/                             # Blender 4.x 部件导出脚本
