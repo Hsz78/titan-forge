@@ -167,7 +167,7 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     id: 'Head_Armor',
     group: 'Head',
     cnName: '武圣机械头冠与多折面甲',
-    category: 'JGR-001 武圣重工头盔',
+    category: 'GY-001 武圣重工头盔',
     material: '墨玉绿多层装甲 + 深枪铁面甲 + 鎏金机械冠角',
     mass: '22.4 吨',
     status: '锁紧就绪',

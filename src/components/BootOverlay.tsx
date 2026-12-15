@@ -178,7 +178,7 @@ export function BootOverlay({
           <div className="bg-[#1b332a] px-4 py-2.5 flex flex-col justify-center text-white">
             <div className="text-xs font-bold tracking-[0.2em]">泰坦锻造</div>
             <div className="font-mono-tech text-[10px] text-[#d6b36a] mt-0.5">
-              JGR-001 · 武圣关羽
+              GY-001 · 武圣关羽
             </div>
           </div>
           <div className="px-4 py-2.5 flex flex-col justify-center">
@@ -314,7 +314,7 @@ export function BootOverlay({
               <div className="px-8 py-7 text-center">
                 <div className="flex items-center justify-center gap-2 text-[11px] font-semibold tracking-[0.22em] text-[#d6b36a]">
                   <ShieldCheck size={14} />
-                  JGR-001 // 武圣 · 关羽
+                  GY-001 // 武圣 · 关羽
                 </div>
                 <div className="text-3xl font-bold tracking-[0.22em] text-[#f3ebd9] mt-3">
                   欢迎指挥官

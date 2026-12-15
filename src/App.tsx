@@ -377,7 +377,7 @@ function App() {
                   </span>
                 </div>
                 <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#7a1919] text-white font-bold">
-                  JGR-001
+                  GY-001
                 </span>
               </div>
 

@@ -215,7 +215,7 @@ export function getStageIndexAtProgress(progress: number): number {
 }
 
 export const UNIT_SPECS = [
-  { label: '机体编号', value: 'JGR-001' },
+  { label: '机体编号', value: 'GY-001' },
   { label: '全机高度', value: '22.5 m' },
   { label: '战斗全重', value: '4,200 t' },
   { label: '核炉功率', value: '4,600 MW' },
