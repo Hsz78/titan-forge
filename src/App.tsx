@@ -21,10 +21,7 @@ import {
 } from 'lucide-react'
 import { MechModel, type CustomCameraTarget } from './components/MechModel'
 import { BootOverlay } from './components/BootOverlay'
-import {
-  createBrightStudioBackgroundTexture,
-  createIndustrialStudioEnvMap,
-} from './utils/studioEnv'
+import { createIndustrialStudioEnvMap } from './utils/studioEnv'
 import {
   CAMERA_PRESETS,
   UNIT_SPECS,
@@ -41,7 +38,7 @@ import {
 } from './data/jgr001Catalog'
 
 // 常量固定数组：严禁在 JSX 中传入内联数组字面量，防止每次重渲染重置 OrbitControls.target！
-const INITIAL_ORBIT_TARGET: [number, number, number] = [0.4, 5.6, 0]
+const INITIAL_ORBIT_TARGET: [number, number, number] = [0, 5.6, 0]
 
 const SUBSYSTEM_SHORTCUTS: {
   id: CameraPresetId
@@ -53,36 +50,36 @@ const SUBSYSTEM_SHORTCUTS: {
   {
     id: 'head',
     code: 'SYS-01',
-    title: '重构凤翅战盔与炽金丹凤眼',
-    subtitle: '放大双层炽金丹凤目镜 · 流线重枣面甲 · 胸前五绺长髯',
+    title: '武圣机械头冠与狭长红色传感器',
+    subtitle: '金色机械冠角 · 额间红色能源宝石 · 胸前五绺机械长髯',
     metric: '武圣头雕',
   },
   {
     id: 'core',
     code: 'SYS-02',
-    title: '精密硬表面机械八卦核能炉',
-    subtitle: '八组实体阴阳爻机械卦条 · 24齿啮合环 · S曲线太极',
+    title: '青龙衔珠反应堆',
+    subtitle: '多环能源结构 · 24齿啮合环 · S曲线太极 · 径向散热鳍片',
     metric: '4,600 MW',
   },
   {
     id: 'shoulder',
     code: 'SYS-03',
-    title: '左肩「忠」· 右肩「义」浮雕巨肩',
-    subtitle: '锻造古青铜立体浮雕 × 重枣红盾铭牌 · 弧面战舰肩甲',
-    metric: '忠义浮雕',
+    title: '左肩机械青龙首 · 右肩将军重甲',
+    subtitle: '三维机械龙首融入弧形巨肩 · 多段龙角 · 暗金龙眼传感器',
+    metric: '青龙龙首',
   },
   {
     id: 'weapon',
     code: 'SYS-04',
     title: '13.2m 青龙偃月重工热能大刀',
-    subtitle: '双持合劲无缝衔接 · 龙头青铜护手 · 炽橙热能刃',
+    subtitle: '青绿刀身龙鳞浮雕 · 机械龙首刀镡 · 青玉能源刃',
     metric: '1.32×高',
   },
   {
     id: 'thruster',
     code: 'SYS-05',
     title: '5 片三段及踝垂坠重装机械披风',
-    subtitle: '及踝梯形展开 · 玄青绿外甲×重枣内衬 · 古铜配重下摆',
+    subtitle: '及踝梯形展开 · 暗赤红外甲×墨玉绿衬 · 暗金纹饰配重',
     metric: '及踝长袍',
   },
   {
@@ -111,7 +108,6 @@ function App() {
     active: true,
   })
   const envMapRef = useRef<THREE.Texture | null>(null)
-  const bgTexRef = useRef<THREE.Texture | null>(null)
 
   const [bootKey, setBootKey] = useState(0)
   const [bootDone, setBootDone] = useState(false)
@@ -121,7 +117,6 @@ function App() {
   useEffect(() => {
     return () => {
       envMapRef.current?.dispose()
-      bgTexRef.current?.dispose()
     }
   }, [])
 
@@ -183,7 +178,8 @@ function App() {
 
   const handleBootComplete = useCallback(() => {
     setBootDone(true)
-    setActivePreset('front45')
+    // 组装完毕强制归正正面正视机位（X 轴严格为 0），杜绝斜视/侧视残留
+    setActivePreset('front')
     setPresetTrigger((n) => n + 1)
   }, [])
 
@@ -283,11 +279,11 @@ function App() {
     hiddenParts.size > 0
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#e6ecf2] text-slate-800 select-none">
-      {/* 60+ FPS 原生抗锯齿亮灰白工业影棚（零 EffectComposer / 切线法线+金属度四通道贴图 / BVH 加速 / 自适应 DPR） */}
+    <div className="relative w-screen h-screen overflow-hidden bg-[#f6f8fb] text-slate-800 select-none">
+      {/* 纯净亮白影棚 · 原生抗锯齿（零 EffectComposer/全屏辉光 + 远距离线性雾，原点机甲 100% 锐利） */}
       <Canvas
         className="fixed inset-0 w-full h-full"
-        dpr={[1, 1.35]}
+        dpr={[1, 1.25]}
         shadows
         camera={{ position: [0.3, 5.2, 24.0], fov: 35, near: 0.2, far: 150 }}
         gl={{
@@ -295,17 +291,18 @@ function App() {
           stencil: false,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.15,
+          toneMappingExposure: 1.05,
+          // 对数深度缓冲：远近景（脚掌 → 头冠/大刀）统一高精度深度，杜绝远距叠层闪烁
+          logarithmicDepthBuffer: true,
         }}
         onCreated={({ gl, scene }) => {
-          gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35))
+          gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25))
           gl.shadowMap.enabled = true
           gl.shadowMap.type = THREE.PCFShadowMap
 
-          const bgTex = createBrightStudioBackgroundTexture()
-          bgTexRef.current = bgTex
-          scene.background = bgTex
-          scene.fog = new THREE.FogExp2(0xe6ecf2, 0.011)
+          // 纯净亮白影棚底 + 远距离线性雾（40~90）：原点机甲完全不受雾影响，绝不起白雾
+          scene.background = new THREE.Color('#f6f8fb')
+          scene.fog = new THREE.Fog(0xf6f8fb, 40, 90)
 
           const envTex = createIndustrialStudioEnvMap(gl)
           envMapRef.current = envTex
@@ -380,7 +377,7 @@ function App() {
                   </span>
                 </div>
                 <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded bg-[#7a1919] text-white font-bold">
-                  GY-001
+                  JGR-001
                 </span>
               </div>
 
@@ -670,7 +667,7 @@ function App() {
                           重工金属工艺
                         </div>
                         <div className="font-semibold text-slate-900 mt-0.5">
-                          战舰玄青绿四通道 PBR / 锻造古青铜 / 重油污拉丝枪灰钢
+                          墨玉绿四通道 PBR / 鎏金 #B18A42 / 暗赤红披风 / 深枪铁骨架
                         </div>
                       </div>
                     </div>

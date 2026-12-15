@@ -39,8 +39,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     group: 'overview',
     cnLabel: '正面',
     code: 'CAM-02',
-    position: [1.8, 6.5, 28.4],
-    target: [1.8, 6.3, 0],
+    position: [0, 6.2, 27.4],
+    target: [0, 6.0, 0],
   },
   {
     id: 'rear',
@@ -103,18 +103,18 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'shoulder',
     group: 'closeup',
-    cnLabel: '忠义浮雕肩',
+    cnLabel: '青龙龙首肩',
     code: 'DTL-03',
     position: [-9.2, 8.85, 0.6],
-    target: [-3.35, 8.66, 0.55],
+    target: [-3.1, 8.9, 0.3],
   },
   {
     id: 'weapon',
     group: 'closeup',
     cnLabel: '青龙大刀',
     code: 'DTL-04',
-    position: [9.8, 8.2, 13.4],
-    target: [3.2, 7.0, 0.8],
+    position: [4.8, 10.8, 14.5],
+    target: [3.0, 9.8, 1.1],
   },
   {
     id: 'thruster',
@@ -163,7 +163,7 @@ export const ASSEMBLY_STAGES: AssemblyStageConfig[] = [
     code: '工序 01',
     shotLabel: '正面基准机位 · 骨架与全包裹腰腹就位',
     title: '攻城重钢战靴、全包裹多层腹甲与重油污骨架落位',
-    detail: '双足重靴稳固接地，360° 包裹式玄青绿腹甲、古青铜玉带与粗大外置液压减震缸锁合。',
+    detail: '双足重靴稳固接地，360° 包裹式墨玉绿腹甲、古青铜玉带与粗大外置液压减震缸锁合。',
     start: 0.07,
     end: 0.27,
   },
@@ -198,8 +198,8 @@ export const ASSEMBLY_STAGES: AssemblyStageConfig[] = [
     id: 5,
     code: '工序 05',
     shotLabel: '正面基准机位 · 及踝机械披风与武圣战盔唤醒',
-    title: '5 片三段及踝重装机械披风悬挂、重构凤翅战盔与炽金丹凤眼点亮',
-    detail: '流线重枣面战盔落锁，五绺机械长髯前弧垂挂，双目放大炽金丹凤光学目镜霸气点亮。',
+    title: '5 片三段及踝重装机械披风悬挂、重构凤翅战盔与狭长红色传感器点亮',
+    detail: '流线重枣面战盔落锁，五绺机械长髯前弧垂挂，双目放大狭长红色光学目镜霸气点亮。',
     start: 0.84,
     end: 1.0,
   },
@@ -215,8 +215,8 @@ export function getStageIndexAtProgress(progress: number): number {
 }
 
 export const UNIT_SPECS = [
-  { label: '机体编号', value: 'GY-001' },
-  { label: '全机高度', value: '76.0 m' },
-  { label: '战斗全重', value: '2,480 t' },
+  { label: '机体编号', value: 'JGR-001' },
+  { label: '全机高度', value: '22.5 m' },
+  { label: '战斗全重', value: '4,200 t' },
   { label: '核炉功率', value: '4,600 MW' },
 ]

@@ -162,17 +162,17 @@ export const JGR_ASSEMBLY_GROUPS: JgrAssemblyGroupSpec[] = [
 ]
 
 export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
-  // === 头部（冲天凤翅战盔 + 重枣面甲 + 丹凤眼 + 五绺机械长髯）===
+  // === 头部（武圣机械头冠 + 狭长红色传感器 + 额间红色能源宝石 + 五绺机械长髯）===
   Head_Armor: {
     id: 'Head_Armor',
     group: 'Head',
-    cnName: '武圣冲天战盔与重枣面甲',
-    category: '关圣帝君重钢头盔',
-    material: '玄青绿战损重钢 + 重枣暗红面甲 + 古青铜',
+    cnName: '武圣机械头冠与多折面甲',
+    category: 'JGR-001 武圣重工头盔',
+    material: '墨玉绿多层装甲 + 深枪铁面甲 + 鎏金机械冠角',
     mass: '22.4 吨',
     status: '锁紧就绪',
     description:
-      '融合《环太平洋》防爆面罩与古代大将冲天战盔：暗朱红「重枣面」金属面甲、凌厉下压「卧蚕眉」护额与固髯锁座。',
+      '融合《环太平洋》防爆面罩与武圣头冠：墨玉绿多层头部装甲、鎏金机械冠角与多折面下颌护甲，后脑带多层散热结构。',
     explodeOffset: [0, 1.55, 0.16],
     bootOffset: [0, 2.5, 0],
     bootWindow: [0.87, 0.96],
@@ -181,13 +181,13 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
   Head_Visor: {
     id: 'Head_Visor',
     group: 'Head',
-    cnName: '卧蚕眉下炽金丹凤目镜',
+    cnName: '狭长锐利红色光学传感器',
     category: '主战光学传感阵列',
-    material: '高亮度炽金光学目镜',
+    material: '高亮红色发光目镜 + 额间红色能源宝石',
     mass: '4.6 吨',
-    status: '丹凤目镜在线',
+    status: '红色目镜在线',
     description:
-      '狭长上挑的炽金发光「丹凤眼」深嵌于厚重卧蚕眉暗影之下，出招时自动锁敌凝视前方。',
+      '狭长锐利的红色发光光学传感器深嵌于暗影眼眶之下，额间红色能源宝石同步呼吸，出招时自动锁敌凝视前方。',
     explodeOffset: [0, 1.35, 1.15],
     bootOffset: [0, 0.6, 1.4],
     bootWindow: [0.91, 0.975],
@@ -205,7 +205,8 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
       '高耸古青铜雕棱冲天盔冠、双侧后扬重甲凤翅护耳与 5 束前弧垂落机械长髯，自带防穿胸动力学补偿。',
     explodeOffset: [0, 1.78, -0.82],
     bootOffset: [0, 2.5, -0.45],
-    bootWindow: [0.88, 0.965],
+    // 五绺机械长髯是整台机甲最后落位的部件（盔冠/目镜装完之后才披挂上脸）
+    bootWindow: [0.972, 0.998],
     focusCamera: { position: [-2.6, 9.9, 4.9], target: [0, 9.3, 0.25] },
   },
 
@@ -260,7 +261,7 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     group: 'Torso',
     cnName: '360° 全包裹腹甲、青铜玉带与四向战裙',
     category: '全包裹重装腰腹与自适应裙甲',
-    material: '玄青绿叠甲 + 锻造古青铜玉带 + 重枣红内衬战裙',
+    material: '墨玉绿叠甲 + 锻造古青铜玉带 + 重枣红内衬战裙',
     mass: '118.4 吨',
     status: '防穿模联动在线',
     description:
@@ -271,32 +272,32 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     focusCamera: { position: [3.6, 5.5, 6.6], target: [0, 5.3, 0.15] },
   },
 
-  // === 肩部（流线弧面重钢巨肩 + 外侧锻造古青铜「忠」「义」浮雕铭牌）===
+  // === 肩部（左肩机械青龙首装甲 · 右肩将军重甲 + 锻造鎏金「义」字浮雕铭牌）===
   Shoulder_L: {
     id: 'Shoulder_L',
     group: 'Shoulder',
-    cnName: '左肩「忠」字重工浮雕弧面肩甲',
-    category: '流线战舰巨肩 / 「忠」字古铜浮雕',
-    material: '玄青绿战损舰钢 + 锻造古青铜「忠」字浮雕 + 重枣红底盾',
+    cnName: '左肩机械青龙首装甲肩甲',
+    category: '三维机械龙首 / 青龙龙角与鳞甲',
+    material: '墨玉绿多折面龙甲 + 鎏金多段龙角 + 暗金龙眼传感器 + 紫铜龙须',
     mass: '74.0 吨',
     status: '重甲锁定',
     description:
-      '流线多折面弧形战舰重肩，外侧镶嵌霸气厚重的锻造古青铜×重枣红盾芯立体浮雕「忠」字铭牌，笔画端正锋锐。',
+      '真实三维空间机械青龙首：多段金属龙角、暗金色发光龙眼、多层独立龙鳞装甲板与獠牙咬合机构，龙颈经旋转轴承与双组液压活塞锁入弧形巨肩。',
     explodeOffset: [-1.85, 0.88, 0.12],
     bootOffset: [-3.1, 1.6, 0],
     bootWindow: [0.65, 0.76],
-    focusCamera: { position: [-9.2, 8.85, 0.6], target: [-3.35, 8.66, 0.55] },
+    focusCamera: { position: [-9.2, 8.85, 0.6], target: [-3.1, 8.9, 0.3] },
   },
   Shoulder_R: {
     id: 'Shoulder_R',
     group: 'Shoulder',
-    cnName: '右肩「义」字重工浮雕弧面肩甲',
-    category: '流线战舰巨肩 / 「义」字古铜浮雕',
-    material: '玄青绿战损舰钢 + 锻造古青铜「义」字浮雕 + 重枣红底盾',
+    cnName: '右肩将军重甲「义」字浮雕肩甲',
+    category: '东方古代将军重甲 / 「义」字鎏金浮雕',
+    material: '墨玉绿多层装甲 + 鎏金「义」字浮雕 + 暗赤红底盾',
     mass: '74.0 吨',
     status: '重甲锁定',
     description:
-      '对称式流线弧面重钢巨肩，外侧镶嵌铸铁背衬×锻造古青铜立体浮雕「义」字盾牌，彰显武圣忠义千秋气魄。',
+      '东方古代将军重甲式多层装甲巨肩，外侧镶嵌铸铁背衬×鎏金立体浮雕「义」字盾牌，外露液压组件与复杂装甲连接结构，与左肩龙首相呼应。',
     explodeOffset: [1.85, 0.88, 0.12],
     bootOffset: [3.1, 1.6, 0],
     bootWindow: [0.66, 0.77],
@@ -399,7 +400,7 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     group: 'Arms',
     cnName: '左外臂重钢防弹盾板',
     category: '前臂重型格挡护盾',
-    material: '玄青绿重钢 + 锻造古青铜脊条',
+    material: '墨玉绿重钢 + 锻造古青铜脊条',
     mass: '34.5 吨',
     status: '护臂锁定',
     description:
@@ -431,7 +432,7 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     group: 'Back',
     cnName: '双涡轮背包承重架与 5 片三段及踝重装机械披风',
     category: '及踝三段铰链战袍 / 动力挂载',
-    material: '玄青绿舰钢外甲 + 重枣红内衬 + 古青铜下摆配重边',
+    material: '暗赤红外甲 + 墨玉绿内衬 + 古青铜下摆配重边',
     mass: '132.0 吨',
     status: '及踝垂坠随动在线',
     description:
@@ -446,7 +447,7 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     group: 'Back',
     cnName: '左流浪者式重型涡轮排气推进舱',
     category: '背部紧凑动力排气舱',
-    material: '玄青绿重钢舱体 + 枪灰斜置排气管',
+    material: '墨玉绿重钢舱体 + 枪灰斜置排气管',
     mass: '64.0 吨',
     status: '涡轮稳态怠速',
     description:
@@ -461,7 +462,7 @@ export const JGR_PART_CATALOG: Record<JgrPartId, JgrPartSpec> = {
     group: 'Back',
     cnName: '右流浪者式重型涡轮排气推进舱',
     category: '背部紧凑动力排气舱',
-    material: '玄青绿重钢舱体 + 枪灰斜置排气管',
+    material: '墨玉绿重钢舱体 + 枪灰斜置排气管',
     mass: '64.0 吨',
     status: '涡轮稳态怠速',
     description:

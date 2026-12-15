@@ -75,7 +75,6 @@ export interface MechModelProps {
 const FLOOR_Y = 0.0
 const _camPos = new THREE.Vector3()
 const _camLook = new THREE.Vector3()
-const _shakePrev = new THREE.Vector3()
 const _guanDaoPos = new THREE.Vector3()
 const _guanDaoQuat = new THREE.Quaternion()
 const _fkEulerTmp = new THREE.Euler(0, 0, 0, 'XYZ')
@@ -104,8 +103,11 @@ const PRIMARY_SHADOW_PARTS = new Set<JgrPartId>([
   'Shin_R',
 ])
 
-const BEARD_INDICES = [0, 1, 2, 3, 4] as const
-const BEARD_LENGTH_SCALES = [0.78, 0.92, 1.0, 0.92, 0.78] as const
+const BEARD_INDICES = [0, 1, 2, 3, 4, 5, 6] as const
+const BEARD_LENGTH_SCALES = [0.76, 0.86, 0.95, 1.05, 0.95, 0.86, 0.76] as const
+const BEARD_WIDTH_SCALES = [0.8, 0.9, 0.97, 1.0, 0.97, 0.9, 0.8] as const
+const BEARD_CENTER_INDEX = (BEARD_INDICES.length - 1) / 2
+const PLUME_INDICES = [0, 1] as const
 const CAPE_INDICES = [0, 1, 2, 3, 4] as const
 
 const DYNAMIC_MESH_LINKS: { key: string; partId: JgrPartId }[] = [
@@ -122,6 +124,10 @@ const DYNAMIC_MESH_LINKS: { key: string; partId: JgrPartId }[] = [
   ...BEARD_INDICES.flatMap((i) => [
     { key: `beardU_${i}`, partId: 'Head_Sensors' as JgrPartId },
     { key: `beardL_${i}`, partId: 'Head_Sensors' as JgrPartId },
+  ]),
+  ...PLUME_INDICES.flatMap((i) => [
+    { key: `plumeU_${i}`, partId: 'Head_Sensors' as JgrPartId },
+    { key: `plumeL_${i}`, partId: 'Head_Sensors' as JgrPartId },
   ]),
   ...CAPE_INDICES.flatMap((i) => [
     { key: `cape0_${i}`, partId: 'Back_Frame' as JgrPartId },
@@ -417,9 +423,9 @@ export const MechModel = memo(function MechModel({
     govElapsed: 0,
     govFrames: 0,
     lowStreak: 0,
-    currentDpr: Math.min(
+      currentDpr: Math.min(
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-      1.35,
+      1.25,
     ),
   })
 
@@ -489,6 +495,10 @@ export const MechModel = memo(function MechModel({
   // 五绺机械长髯（5 束 × 2 节前弧垂落铰链）
   const beardUpperRefs = useRef<(THREE.Group | null)[]>([])
   const beardLowerRefs = useRef<(THREE.Group | null)[]>([])
+
+  // 左右冲天雉尾翎（2 根 × 上段/梢段双节柔性摆动）
+  const plumeUpperRefs = useRef<(THREE.Group | null)[]>([])
+  const plumeLowerRefs = useRef<(THREE.Group | null)[]>([])
 
   // 背后 5 片三段及踝重装分段式机械披风（5 片 × 3 节铰链）
   const capeSeg0Refs = useRef<(THREE.Group | null)[]>([])
@@ -570,9 +580,12 @@ export const MechModel = memo(function MechModel({
       springRigRef.current = new MartialArtsSpringRig()
     }
 
-    if (_shakePrev.lengthSq() > 0) {
-      camera.position.sub(_shakePrev)
-      _shakePrev.set(0, 0, 0)
+    // 开发期取景锁：设置 window.__GY_LOCKCAM = { p:[x,y,z], t:[x,y,z] } 可强制固定机位（用于局部核对）
+    const lockCam = (window as unknown as { __GY_LOCKCAM?: { p: number[]; t: number[] } }).__GY_LOCKCAM
+    if (lockCam) {
+      camera.position.set(lockCam.p[0], lockCam.p[1], lockCam.p[2])
+      camera.lookAt(lockCam.t[0], lockCam.t[1], lockCam.t[2])
+      camera.updateMatrixWorld()
     }
 
     // 1. 实时帧率遥测 + 智能 60FPS 自适应 DPR 守护（纯 DOM Ref，零 React setState！）
@@ -638,7 +651,9 @@ export const MechModel = memo(function MechModel({
       fps.govElapsed = 0
     }
 
-    const dt = Math.min(delta, 0.05)
+    // 真实帧间隔（上限 0.12s）。动作演出必须按真实时间推进：
+    // 若钳到 0.05，低帧率机器上整套动作会变成慢放，观感等同「动作崩坏」。
+    const dt = Math.min(delta, 0.12)
     const t = state.clock.elapsedTime
     const { progress: p, active: isBooting } = bootSceneRef.current
 
@@ -759,56 +774,74 @@ export const MechModel = memo(function MechModel({
       headJointRef.current.rotation.set(pose.headRx, compHeadYaw, 0)
     }
 
-    // 4A. 五绺机械长髯 2 节前弧物理摆动（含转头抬升防穿胸补偿，100% 悬于胸甲前方！）
+    // 4A. 七绺机械长髯 2 节前弧物理摆动（含转头抬升防穿胸补偿，100% 悬于胸甲前方！）
     const beardYawLift = -Math.abs(compHeadYaw) * 0.32
-    for (let i = 0; i < 5; i++) {
-      const fanOffset = (i - 2) * 0.055
+    for (let i = 0; i < BEARD_INDICES.length; i++) {
+      const fanOffset = (i - BEARD_CENTER_INDEX) * 0.05
       const phase = Math.sin(t * 2.1 + i * 0.7) * 0.02
+      // 梢节相位滞后，令整束髯须沿柔和弧线波动，而非僵硬地整体平移。
+      const tipWave = Math.sin(t * 1.9 + i * 0.55 - 0.7)
       const uG = beardUpperRefs.current[i]
       const lG = beardLowerRefs.current[i]
       if (uG) {
         uG.rotation.set(
           Math.min(-0.02, sec.beardPitch * 0.55 + beardYawLift + phase),
           0,
-          fanOffset + sec.beardSway * 0.45,
+          fanOffset + sec.beardSway * 0.5 + Math.sin(t * 1.9 + i * 0.55) * 0.03,
         )
       }
       if (lG) {
         lG.rotation.set(
-          sec.beardPitch * 0.45 + phase * 1.2,
+          sec.beardPitch * 0.45 + phase * 1.2 + tipWave * 0.06,
           0,
-          sec.beardSway * 0.55,
+          sec.beardSway * 0.62 + tipWave * 0.08,
         )
       }
     }
 
-    // 4B. 背后 5 片三段及踝重装「机械披风 / 战袍」波浪惯性摆动（上窄下宽梯形展开 + 自动防穿地防穿腿！）
+    // 4A2. 冲天雉尾翎双段柔性摆动：梢节相位滞后形成优雅弧线，绝非刚性直棒。
+    //      装配动画里翎羽是整机最后落位的一件：必须等盔冠/目镜/长髯都锁死才立起来。
+    const plumeGate = isBooting ? smoothstep(0.982, 0.998, p) : 1
+    for (let s = 0; s < 2; s++) {
+      const sidePhase = s * 0.7
+      const windBase = Math.sin(t * 1.45 + sidePhase)
+      const windTip = Math.sin(t * 1.45 + sidePhase - 0.85)
+      const baseSway = -0.05 + Math.min(0, sec.beardPitch) * 0.2
+      const pU = plumeUpperRefs.current[s]
+      const pL = plumeLowerRefs.current[s]
+      if (pU) {
+        pU.visible = plumeGate > 0.004
+        pU.scale.setScalar(Math.max(0.001, plumeGate))
+        pU.rotation.set(
+          baseSway + windBase * 0.035,
+          0,
+          Math.sin(t * 1.05 + sidePhase) * 0.03,
+        )
+      }
+      if (pL) {
+        pL.rotation.set(
+          windTip * 0.075 + Math.min(0, sec.beardPitch) * 0.15,
+          0,
+          Math.sin(t * 1.05 + sidePhase - 0.6) * 0.06,
+        )
+      }
+    }
+
+    // 4B. 背后 5 片三段及踝重装「机械披风 / 战袍」：严格垂直下垂，仅绕 X 轴向后微摆！
+    // 严禁绕 Z / Y 轴旋转，否则披风会像翅膀一样向两侧劈开。
     for (let i = 0; i < 5; i++) {
-      const sideFactor = (i - 2) / 2
       const wave = Math.sin(t * 1.75 + i * 0.65) * 0.024
       const s0 = capeSeg0Refs.current[i]
       const s1 = capeSeg1Refs.current[i]
       const s2 = capeSeg2Refs.current[i]
       if (s0) {
-        s0.rotation.set(
-          sec.capeSeg0Pitch + wave * 0.5,
-          sideFactor * 0.06,
-          sideFactor * (0.085 + sec.capeFlare * 0.28) + sec.capeSideSway * 0.38,
-        )
+        s0.rotation.set(sec.capeSeg0Pitch + wave * 0.5 + 0.05, 0, 0)
       }
       if (s1) {
-        s1.rotation.set(
-          sec.capeSeg1Pitch + wave * 0.9,
-          0,
-          sec.capeSideSway * 0.45,
-        )
+        s1.rotation.set(sec.capeSeg1Pitch + wave * 0.9 + 0.1, 0, 0)
       }
       if (s2) {
-        s2.rotation.set(
-          sec.capeSeg2Pitch + wave * 1.2,
-          0,
-          sec.capeSideSway * 0.52,
-        )
+        s2.rotation.set(sec.capeSeg2Pitch + wave * 1.2 + 0.16, 0, 0)
       }
     }
 
@@ -1067,18 +1100,9 @@ export const MechModel = memo(function MechModel({
       scanRingMatRef.current.opacity = Math.sin(scanSweep * Math.PI) * 0.85
     }
 
-    // 9. 力劈华山砸地轻微镜头震动
-    if (!isBooting && pose.cameraShake > 0.015) {
-      const amp = pose.cameraShake * 0.32
-      _shakePrev.set(
-        Math.sin(t * 78) * amp,
-        Math.cos(t * 92) * amp * 1.15,
-        Math.sin(t * 64) * amp * 0.3,
-      )
-      camera.position.add(_shakePrev)
-    }
-
-    // 10. 自动巡检旋转
+    // 9+10. 机甲根节点：展示旋转 + 砸地冲击后坐力。
+    // 冲击震动施加于机甲本体（rootRef）而非相机：相机完全交由 OrbitControls 掌控，
+    // 杜绝震屏偏移被阻尼云台「吃进」球坐标后残留累积，根治动作结束后视角剧烈晃动！
     if (rootRef.current) {
       if (!isBooting && showcase) {
         rootRef.current.rotation.y += dt * 0.3
@@ -1088,6 +1112,22 @@ export const MechModel = memo(function MechModel({
           0,
           1 - Math.exp(-5.0 * dt),
         )
+      }
+
+      const shake = !isBooting ? Math.max(0, pose.cameraShake) : 0
+      if (shake > 0.004) {
+        // 低频厚重砸地后坐：机体下压回弹 + 微幅横摆/俯仰，随弹簧信号自然衰减归零。
+        rootRef.current.position.set(
+          Math.sin(t * 31) * shake * 0.34,
+          -Math.abs(Math.sin(t * 37)) * shake * 0.46,
+          Math.sin(t * 24) * shake * 0.18,
+        )
+        rootRef.current.rotation.x = Math.sin(t * 29) * shake * 0.02
+        rootRef.current.rotation.z = Math.cos(t * 25) * shake * 0.016
+      } else {
+        rootRef.current.position.set(0, 0, 0)
+        rootRef.current.rotation.x = 0
+        rootRef.current.rotation.z = 0
       }
     }
   })
@@ -1135,7 +1175,7 @@ export const MechModel = memo(function MechModel({
       {/* 高对比工业影棚精简双主光 + 半球补光 + 512px 紧凑阴影（GPU 提速 40% 且立体反差更锐利！） */}
       <hemisphereLight
         color="#f6faff"
-        groundColor="#adb9c7"
+        groundColor="#c7d2de"
         intensity={0.55}
       />
       <directionalLight
@@ -1153,7 +1193,7 @@ export const MechModel = memo(function MechModel({
         shadow-camera-top={13}
         shadow-camera-bottom={-3}
         shadow-bias={-0.0005}
-        shadow-normalBias={0.03}
+        shadow-normalBias={0.02}
       />
       <directionalLight
         position={[14, 14, -14]}
@@ -1692,6 +1732,7 @@ export const MechModel = memo(function MechModel({
                                       {JGR_PIVOTS.beardMounts.map(
                                         (bPos, idx) => {
                                           const lenS = BEARD_LENGTH_SCALES[idx]
+                                          const widthS = BEARD_WIDTH_SCALES[idx]
                                           return (
                                             <group
                                               key={idx}
@@ -1700,7 +1741,7 @@ export const MechModel = memo(function MechModel({
                                                 bPos[1],
                                                 bPos[2],
                                               ]}
-                                              scale={[1, lenS, 1]}
+                                              scale={[widthS, lenS, 1]}
                                             >
                                               <group
                                                 ref={(el) => {
@@ -1722,7 +1763,14 @@ export const MechModel = memo(function MechModel({
                                                   raycast={NOOP_RAYCAST}
                                                 />
                                                 <group
-                                                  position={[0, -0.46, 0.34]}
+                                                  position={[
+                                                    assemblies
+                                                      .beardLowerOffset[0],
+                                                    assemblies
+                                                      .beardLowerOffset[1],
+                                                    assemblies
+                                                      .beardLowerOffset[2],
+                                                  ]}
                                                 >
                                                   <group
                                                     ref={(el) => {
@@ -1748,6 +1796,21 @@ export const MechModel = memo(function MechModel({
                                                     />
                                                   </group>
                                                 </group>
+                                                {(idx === 0 ||
+                                                  idx ===
+                                                    BEARD_INDICES.length -
+                                                      1) && (
+                                                  <mesh
+                                                    geometry={
+                                                      assemblies.beardRingGeo
+                                                    }
+                                                    material={
+                                                      mats.paletteArray
+                                                    }
+                                                    frustumCulled={false}
+                                                    raycast={NOOP_RAYCAST}
+                                                  />
+                                                )}
                                               </group>
                                             </group>
                                           )
@@ -1755,6 +1818,63 @@ export const MechModel = memo(function MechModel({
                                       )}
                                     </>,
                                   )}
+                                  {/* 冲天雉尾翎：左右双段柔性翎羽，随头部与风势优雅弧线摆动 */}
+                                  {JGR_PIVOTS.plumeMounts.map((pPos, idx) => {
+                                    const side = idx === 0 ? 1 : -1
+                                    return (
+                                      <group
+                                        key={`plume_${idx}`}
+                                        position={[pPos[0], pPos[1], pPos[2]]}
+                                        rotation={[0, side * -0.42, 0]}
+                                        scale={[side, 1, 1]}
+                                      >
+                                        <group
+                                          ref={(el) => {
+                                            plumeUpperRefs.current[idx] = el
+                                          }}
+                                        >
+                                          <mesh
+                                            ref={(m) => {
+                                              dynamicMeshesRef.current[
+                                                `plumeU_${idx}`
+                                              ] = m
+                                            }}
+                                            geometry={assemblies.plumeUpperGeo}
+                                            material={mats.paletteArray}
+                                            frustumCulled={false}
+                                            raycast={NOOP_RAYCAST}
+                                          />
+                                          <group
+                                            position={[
+                                              assemblies.plumeLowerOffset[0],
+                                              assemblies.plumeLowerOffset[1],
+                                              assemblies.plumeLowerOffset[2],
+                                            ]}
+                                          >
+                                            <group
+                                              ref={(el) => {
+                                                plumeLowerRefs.current[idx] = el
+                                              }}
+                                            >
+                                              <mesh
+                                                ref={(m) => {
+                                                  dynamicMeshesRef.current[
+                                                    `plumeL_${idx}`
+                                                  ] = m
+                                                }}
+                                                geometry={
+                                                  assemblies.plumeLowerGeo
+                                                }
+                                                material={mats.paletteArray}
+                                                frustumCulled={false}
+                                                raycast={NOOP_RAYCAST}
+                                              />
+                                            </group>
+                                          </group>
+                                        </group>
+                                      </group>
+                                    )
+                                  })}
                                 </group>
                               </group>
                             </group>

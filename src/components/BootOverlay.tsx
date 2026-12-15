@@ -75,6 +75,9 @@ export function BootOverlay({
   }, [rendererReady, firstFrameReady])
 
   const accumulatedMsRef = useRef(0)
+  // 整备终结标志：一旦跳过/签收，tick 循环立即停止回写 progress/active，
+  // 杜绝提前跳过时 tick 把进度回退、active 重置为 true 导致机甲卡在散架装配态！
+  const finishedRef = useRef(false)
 
   useEffect(() => {
     const totalDuration = prefersReduced
@@ -84,6 +87,11 @@ export function BootOverlay({
     let raf = 0
 
     const tick = (now: number) => {
+      if (finishedRef.current) {
+        bootSceneRef.current.progress = 1
+        bootSceneRef.current.active = false
+        return
+      }
       const dtMs = Math.min(now - lastTime, 50)
       lastTime = now
 
@@ -131,11 +139,14 @@ export function BootOverlay({
 
   const enterHangar = useCallback(() => {
     if (exiting) return
+    finishedRef.current = true
     bootSceneRef.current.progress = 1
+    bootSceneRef.current.active = false
     if (barRef.current) barRef.current.style.transform = 'scaleX(1)'
     if (pctRef.current) pctRef.current.textContent = '100%'
     setExiting(true)
     window.setTimeout(() => {
+      bootSceneRef.current.progress = 1
       bootSceneRef.current.active = false
       onCompleteRef.current()
     }, 180)
@@ -167,7 +178,7 @@ export function BootOverlay({
           <div className="bg-[#1b332a] px-4 py-2.5 flex flex-col justify-center text-white">
             <div className="text-xs font-bold tracking-[0.2em]">泰坦锻造</div>
             <div className="font-mono-tech text-[10px] text-[#d6b36a] mt-0.5">
-              GY-001 · 武圣关羽
+              JGR-001 · 武圣关羽
             </div>
           </div>
           <div className="px-4 py-2.5 flex flex-col justify-center">
@@ -286,29 +297,37 @@ export function BootOverlay({
         {/* 100% 拼装完成后的「欢迎指挥官」授权确认面板 */}
         <div className="flex-1 flex items-center justify-center">
           {awaitingCommander && (
-            <div className="studio-card rounded-xl overflow-hidden max-w-md w-full pointer-events-auto">
-              <div className="bg-[#1b332a] px-5 py-2.5 flex items-center justify-between">
-                <span className="text-[11px] font-bold tracking-[0.18em] text-[#d6b36a]">
-                  GY-001 武圣关羽 · 出击前最终签收
-                </span>
-                <ShieldCheck size={15} className="text-emerald-400" />
-              </div>
-              <div className="px-7 py-6 text-center">
-                <div className="text-xs font-semibold tracking-[0.14em] text-emerald-700">
-                  29 组玄青绿重钢刚体锁死 · 八卦太极核炉 4,600 MW 稳态运行
+            <div
+              className="relative rounded-xl overflow-hidden max-w-md w-full pointer-events-auto border border-[#b8933f]/60 shadow-[0_18px_60px_rgba(0,0,0,0.62)]"
+              style={{
+                background: 'rgba(10, 20, 16, 0.84)',
+                backdropFilter: 'blur(16px)',
+                WebkitBackdropFilter: 'blur(16px)',
+              }}
+            >
+              {/* 四角暗金战术刻度线 */}
+              <span className="pointer-events-none absolute left-2 top-2 h-4 w-4 border-l border-t border-[#d6b36a]" />
+              <span className="pointer-events-none absolute right-2 top-2 h-4 w-4 border-r border-t border-[#d6b36a]" />
+              <span className="pointer-events-none absolute left-2 bottom-2 h-4 w-4 border-l border-b border-[#d6b36a]" />
+              <span className="pointer-events-none absolute right-2 bottom-2 h-4 w-4 border-r border-b border-[#d6b36a]" />
+
+              <div className="px-8 py-7 text-center">
+                <div className="flex items-center justify-center gap-2 text-[11px] font-semibold tracking-[0.22em] text-[#d6b36a]">
+                  <ShieldCheck size={14} />
+                  JGR-001 // 武圣 · 关羽
                 </div>
-                <div className="text-3xl font-bold tracking-[0.22em] text-slate-900 mt-2.5">
+                <div className="text-3xl font-bold tracking-[0.22em] text-[#f3ebd9] mt-3">
                   欢迎指挥官
                 </div>
-                <div className="text-xs text-slate-600 mt-2 leading-5">
-                  GY-001「武圣·关圣帝君」万吨级重工机甲已完成冲天战盔、机械披风与 13.5m 青龙大刀全机吊装，请授权进入主控台。
+                <div className="text-xs text-emerald-200/80 mt-2.5 tracking-[0.08em]">
+                  全机整备完毕，核心已上线
                 </div>
                 <button
                   type="button"
                   onClick={enterHangar}
-                  className="mt-5 w-full flex items-center justify-center gap-2 py-3 px-6 rounded-lg bg-[#1b332a] hover:bg-[#8a682c] text-white text-xs font-bold tracking-[0.18em] transition-colors cursor-pointer"
+                  className="mt-6 w-full flex items-center justify-center gap-2 py-3 px-6 rounded-lg bg-gradient-to-r from-[#8a682c] to-[#b8933f] hover:from-[#a07a33] hover:to-[#cda350] text-[#14100a] text-xs font-bold tracking-[0.2em] transition-colors cursor-pointer"
                 >
-                  <span>确认进入主控页面</span>
+                  <span>启动主控</span>
                   <ChevronRight size={16} />
                 </button>
               </div>

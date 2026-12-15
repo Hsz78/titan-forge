@@ -1,0 +1,1745 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GY-001 武圣·关羽 | 重型工业机甲展示系统</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #f4f6f9;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    #canvas-container { width: 100%; height: 100%; position: relative; }
+
+    .telemetry-card {
+      position: fixed; top: 18px; left: 18px; z-index: 20;
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(20, 61, 44, 0.16);
+      border-radius: 12px;
+      padding: 12px 16px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+      min-width: 220px;
+      color: #1e293b;
+    }
+    .telemetry-header {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+      color: #144532; margin-bottom: 4px;
+    }
+    .badge-id {
+      background: #144532; color: #f8fafc;
+      padding: 2px 6px; border-radius: 4px; font-size: 10px;
+    }
+    .telemetry-title {
+      font-size: 16px; font-weight: 800; color: #0f172a; margin-bottom: 8px;
+    }
+    .telemetry-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      padding-top: 8px; border-top: 1px solid rgba(15, 23, 42, 0.08);
+      font-size: 11px;
+    }
+    .telemetry-grid span { display: block; color: #64748b; font-size: 10px; }
+    .telemetry-grid strong { color: #0f172a; font-weight: 700; }
+    .fps-bar {
+      margin-top: 8px; padding-top: 6px;
+      border-top: 1px dashed rgba(15, 23, 42, 0.1);
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11px; color: #475569;
+    }
+    .status-dot {
+      display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+      background: #10b981; margin-right: 5px;
+    }
+
+    .top-tools {
+      position: fixed; top: 18px; right: 18px; z-index: 20;
+      display: flex; gap: 8px;
+    }
+    .tool-btn {
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12px; font-weight: 600; color: #1e293b;
+      cursor: pointer; transition: all 0.2s ease;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+    }
+    .tool-btn:hover { background: #ffffff; border-color: #144532; color: #144532; }
+    .tool-btn.active { background: #144532; color: #ffffff; border-color: #144532; }
+
+    .bottom-dock {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 20;
+      display: flex; align-items: center; gap: 6px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      padding: 6px 10px; border-radius: 999px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      max-width: 95vw; overflow-x: auto;
+    }
+    .dock-btn {
+      border: none; background: transparent;
+      padding: 7px 14px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; color: #334155;
+      cursor: pointer; white-space: nowrap; transition: all 0.2s ease;
+    }
+    .dock-btn:hover { background: rgba(20, 69, 50, 0.08); color: #144532; }
+    .dock-btn.active { background: #144532; color: #ffffff; }
+    .dock-divider { width: 1px; height: 18px; background: rgba(15, 23, 42, 0.14); margin: 0 4px; }
+
+    .hud-overlay {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(244, 246, 249, 0.22);
+      backdrop-filter: blur(4px);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.45s ease;
+    }
+    .hud-overlay.visible { opacity: 1; pointer-events: auto; }
+    .hud-modal {
+      position: relative;
+      width: 340px; padding: 28px 26px 24px;
+      background: rgba(12, 26, 21, 0.88);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(217, 167, 66, 0.42);
+      border-radius: 14px;
+      box-shadow: 0 24px 60px rgba(8, 18, 14, 0.35);
+      text-align: center; color: #f8fafc;
+      transform: translateY(10px); transition: transform 0.45s ease;
+    }
+    .hud-overlay.visible .hud-modal { transform: translateY(0); }
+    .hud-modal::before, .hud-modal::after {
+      content: ""; position: absolute; width: 14px; height: 14px;
+      border-color: #d9a742; border-style: solid; pointer-events: none;
+    }
+    .hud-modal::before { top: 8px; left: 8px; border-width: 2px 0 0 2px; }
+    .hud-modal::after { bottom: 8px; right: 8px; border-width: 0 2px 2px 0; }
+    .hud-tag {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.16em;
+      color: #d9a742; margin-bottom: 10px;
+    }
+    .hud-title {
+      font-size: 26px; font-weight: 800; letter-spacing: 0.08em;
+      color: #ffffff; margin-bottom: 8px;
+    }
+    .hud-sub {
+      font-size: 13px; color: rgba(226, 232, 240, 0.82);
+      margin-bottom: 22px;
+    }
+    .hud-start-btn {
+      width: 100%; padding: 11px 0;
+      border: none; border-radius: 8px;
+      background: linear-gradient(135deg, #e0b04b 0%, #b88428 100%);
+      color: #0b1713; font-size: 14px; font-weight: 800; letter-spacing: 0.12em;
+      cursor: pointer; transition: transform 0.15s ease, filter 0.2s ease;
+      box-shadow: 0 6px 20px rgba(217, 167, 66, 0.32);
+    }
+    .hud-start-btn:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .hud-start-btn:active { transform: translateY(0); }
+  </style>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div class="telemetry-card">
+    <div class="telemetry-header">
+      <span>武圣重工 · 战术总控</span>
+      <span class="badge-id">GY-001</span>
+    </div>
+    <div class="telemetry-title">关圣帝君 · 重装</div>
+    <div class="telemetry-grid">
+      <div><span>全机高度</span><strong>76.0 m</strong></div>
+      <div><span>战斗全重</span><strong>2,480 t</strong></div>
+      <div><span>核炉输出</span><strong>4,600 MW</strong></div>
+    </div>
+    <div class="fps-bar">
+      <span><i class="status-dot"></i>实时渲染遥测</span>
+      <strong id="fps-display">60 FPS</strong>
+    </div>
+  </div>
+
+  <div class="top-tools">
+    <button class="tool-btn" id="btn-wireframe">拓扑线框</button>
+    <button class="tool-btn" id="btn-reassemble">重新组装</button>
+  </div>
+
+  <div class="bottom-dock">
+    <button class="dock-btn active" data-pose="idle">威严待机</button>
+    <button class="dock-btn" data-pose="salute">抱拳礼</button>
+    <button class="dock-btn" data-pose="drag">拖刀回马斩</button>
+    <button class="dock-btn" data-pose="cleave">力劈华山</button>
+    <div class="dock-divider"></div>
+    <button class="dock-btn" data-cam="head">武圣头盔</button>
+    <button class="dock-btn" data-cam="core">八卦核心</button>
+    <button class="dock-btn" data-cam="front">重置正视</button>
+  </div>
+
+  <div class="hud-overlay" id="hud-overlay">
+    <div class="hud-modal">
+      <div class="hud-tag">GY-001 // 武圣 · 关羽</div>
+      <div class="hud-title">欢迎指挥官</div>
+      <div class="hud-sub">全机整备完毕，核心已上线</div>
+      <button class="hud-start-btn" id="btn-enter-hud">启动主控</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+    // =========================================================================
+    // 1. 黄金 8.8 头身比例常量表 (总高 ~ 10.0 单位, 腿长占比 57%)
+    // =========================================================================
+    const DIM = {
+      footH: 0.52,
+      calfL: 2.86,
+      thighL: 2.34,
+      hipOffsetX: 0.64,
+      pelvisY: 5.76,
+      waistH: 1.08,
+      chestH: 1.78,
+      shoulderX: 1.56,
+      shoulderY: 1.38,
+      upperArmL: 1.62,
+      foreArmL: 1.72,
+      neckBaseY: 1.74
+    };
+
+    // =========================================================================
+    // 2. 渲染器、纯净白底影棚场景与环境反射
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf4f6f9);
+    scene.fog = new THREE.Fog(0xf4f6f9, 48, 98);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 150);
+    camera.position.set(0, 5.5, 20.8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    container.appendChild(renderer.domElement);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+    scene.environmentIntensity = 1.25;
+    roomEnv.dispose();
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 5.35, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 4.5;
+    controls.maxDistance = 36;
+    controls.maxPolarAngle = Math.PI * 0.495;
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xdbe2ea, 0.75);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffdf8, 2.1);
+    dirLight.position.set(9, 18, 13);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 45;
+    const d = 10;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d + 4;
+    dirLight.shadow.camera.bottom = -2;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    const rimLight = new THREE.DirectionalLight(0xd8ecff, 1.15);
+    rimLight.position.set(-10, 11, -12);
+    scene.add(rimLight);
+
+    function buildStudioFloor() {
+      const floorGroup = new THREE.Group();
+      const shadowPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(80, 80),
+        new THREE.ShadowMaterial({ opacity: 0.14 })
+      );
+      shadowPlane.rotation.x = -Math.PI / 2;
+      shadowPlane.receiveShadow = true;
+      floorGroup.add(shadowPlane);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024; canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, 1024, 1024);
+      const cx = 512, cy = 512;
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 1024; i += 32) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 1024); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(1024, i); ctx.stroke();
+      }
+
+      [180, 260, 340, 420].forEach((r, idx) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = idx === 2 ? 'rgba(20, 69, 50, 0.45)' : 'rgba(100, 116, 139, 0.35)';
+        ctx.lineWidth = idx === 2 ? 3 : 1.5;
+        ctx.stroke();
+      });
+
+      for (let a = 0; a < 360; a += 15) {
+        const rad = (a * Math.PI) / 180;
+        const r1 = a % 45 === 0 ? 325 : 332;
+        const r2 = 348;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(rad) * r1, cy + Math.sin(rad) * r1);
+        ctx.lineTo(cx + Math.cos(rad) * r2, cy + Math.sin(rad) * r2);
+        ctx.strokeStyle = 'rgba(217, 167, 66, 0.65)';
+        ctx.lineWidth = a % 45 === 0 ? 2.5 : 1.2;
+        ctx.stroke();
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      const dais = new THREE.Mesh(
+        new THREE.PlaneGeometry(16, 16),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+      );
+      dais.rotation.x = -Math.PI / 2;
+      dais.position.y = 0.004;
+      floorGroup.add(dais);
+      scene.add(floorGroup);
+    }
+    buildStudioFloor();
+
+    // =========================================================================
+    // 3. 程序化拉丝金属贴图与高反差 PBR 材质库
+    // =========================================================================
+    function createMetalMaps() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, 256, 256);
+
+      for (let i = 0; i < 900; i++) {
+        const x = Math.random() * 256;
+        const y = Math.random() * 256;
+        const len = 12 + Math.random() * 45;
+        const v = 115 + Math.floor(Math.random() * 32);
+        ctx.strokeStyle = `rgb(${v},${v},${v})`;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len, y); ctx.stroke();
+      }
+      ctx.strokeStyle = '#565656';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(8, 8, 240, 240);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(2, 2);
+      return tex;
+    }
+    const brushedMap = createMetalMaps();
+
+    const MAT = {
+      emerald: new THREE.MeshStandardMaterial({
+        color: 0x154230, metalness: 0.84, roughness: 0.28,
+        roughnessMap: brushedMap, bumpMap: brushedMap, bumpScale: 0.008
+      }),
+      darkEmerald: new THREE.MeshStandardMaterial({
+        color: 0x0e2c20, metalness: 0.86, roughness: 0.32,
+        roughnessMap: brushedMap
+      }),
+      gold: new THREE.MeshStandardMaterial({
+        color: 0xd9a742, metalness: 0.94, roughness: 0.20,
+        roughnessMap: brushedMap
+      }),
+      crimsonArmor: new THREE.MeshStandardMaterial({
+        color: 0x7a1818, metalness: 0.78, roughness: 0.28
+      }),
+      crimsonFabric: new THREE.MeshStandardMaterial({
+        color: 0x851616, metalness: 0.12, roughness: 0.78, side: THREE.DoubleSide
+      }),
+      gunmetal: new THREE.MeshStandardMaterial({
+        color: 0x242930, metalness: 0.90, roughness: 0.34,
+        roughnessMap: brushedMap
+      }),
+      chrome: new THREE.MeshStandardMaterial({
+        color: 0xdbe3ec, metalness: 0.98, roughness: 0.12
+      }),
+      forgedSteel: new THREE.MeshStandardMaterial({
+        color: 0x4b5563, metalness: 0.96, roughness: 0.14,
+        roughnessMap: brushedMap
+      }),
+      honedEdge: new THREE.MeshStandardMaterial({
+        color: 0xf1f5f9, metalness: 0.99, roughness: 0.07
+      }),
+      beardSteel: new THREE.MeshStandardMaterial({
+        color: 0x1b2026, metalness: 0.82, roughness: 0.26
+      }),
+      eyeGlow: new THREE.MeshStandardMaterial({
+        color: 0x000000, emissive: new THREE.Color(0xffb703), emissiveIntensity: 2.4
+      }),
+      coreGlow: new THREE.MeshStandardMaterial({
+        color: 0x000000, emissive: new THREE.Color(0x00f5d4), emissiveIntensity: 2.2
+      }),
+      rubyGlow: new THREE.MeshStandardMaterial({
+        color: 0x000000, emissive: new THREE.Color(0xff2a2a), emissiveIntensity: 2.0
+      })
+    };
+    const ALL_MATERIALS = Object.values(MAT);
+
+    // =========================================================================
+    // 4. 几何体合并与构造工具 (保证 60 FPS 低 Draw Call)
+    // =========================================================================
+    function buildMergedMesh(geoList, material, castShadow = true, receiveShadow = true) {
+      const normalized = geoList.map(g => {
+        const nonIdx = g.index ? g.toNonIndexed() : g.clone();
+        if (!nonIdx.attributes.normal) nonIdx.computeVertexNormals();
+        if (!nonIdx.attributes.uv) {
+          const count = nonIdx.attributes.position.count;
+          nonIdx.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+        }
+        for (const k of Object.keys(nonIdx.attributes)) {
+          if (k !== 'position' && k !== 'normal' && k !== 'uv') nonIdx.deleteAttribute(k);
+        }
+        return nonIdx;
+      });
+      const merged = mergeGeometries(normalized, false);
+      normalized.forEach(g => g.dispose());
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      return mesh;
+    }
+
+    function boxGeo(w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+      const g = new THREE.BoxGeometry(w, h, d);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
+      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+      g.applyMatrix4(m);
+      return g;
+    }
+
+    function cylGeo(rt, rb, h, seg, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+      const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
+      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+      g.applyMatrix4(m);
+      return g;
+    }
+
+    function extrudeGeo(shape, depth, bevel = 0.02, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+      const g = new THREE.ExtrudeGeometry(shape, {
+        depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.85, bevelSegments: 2
+      });
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz));
+      m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+      g.applyMatrix4(m);
+      return g;
+    }
+
+    function createRibbonGeometry(curve, baseWidth, thickness, segments = 18) {
+      const pts = curve.getPoints(segments);
+      const positions = [];
+      const indices = [];
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const p = pts[i];
+        const profile = Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.85) * (1 - t * 0.65) + 0.1 * (1 - t);
+        const w = baseWidth * profile;
+        const h = thickness * (1 - t * 0.7);
+        positions.push(p.x - w, p.y, p.z, p.x + w, p.y, p.z, p.x, p.y, p.z + h, p.x, p.y, p.z - h);
+        if (i < segments) {
+          const a = i * 4, b = (i + 1) * 4;
+          indices.push(a, a + 2, b + 2, a, b + 2, b);
+          indices.push(a + 2, a + 1, b + 1, a + 2, b + 1, b + 2);
+          indices.push(a + 1, a + 3, b + 3, a + 1, b + 3, b + 1);
+          indices.push(a + 3, a, b, a + 3, b, b + 3);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    // =========================================================================
+    // 5. 全身精密机甲部件构建器
+    // =========================================================================
+    const Mecha = {
+      root: new THREE.Group(),
+      assemblyParts: [],
+      tassets: [],
+      knees: [],
+      shoulders: [],
+      elbows: [],
+      wrists: [],
+      hips: [],
+      ankles: [],
+      leftFingers: [],
+      rightFingers: [],
+      plumes: [],
+      beardStrands: [],
+      tasselLinks: []
+    };
+    scene.add(Mecha.root);
+
+    function registerAssemblyPart(obj, offsetVec) {
+      Mecha.assemblyParts.push({
+        obj,
+        targetPos: obj.position.clone(),
+        startPos: obj.position.clone().add(offsetVec)
+      });
+    }
+
+    function buildFoot(side) {
+      const g = new THREE.Group();
+      const fh = DIM.footH;
+      const gunParts = [
+        boxGeo(0.56, 0.24, 0.92, 0, -fh + 0.12, 0.08),
+        cylGeo(0.18, 0.18, 0.62, 14, 0, -0.12, 0, 0, 0, Math.PI / 2)
+      ];
+      const armorParts = [
+        boxGeo(0.46, 0.22, 0.56, 0, -fh + 0.24, 0.14, 0.18, 0, 0),
+        boxGeo(0.24, 0.20, 0.44, -0.17, -fh + 0.10, 0.50, 0.06, 0.05, 0),
+        boxGeo(0.24, 0.20, 0.44,  0.17, -fh + 0.10, 0.50, 0.06, -0.05, 0),
+        boxGeo(0.44, 0.22, 0.34, 0, -fh + 0.11, -0.42, -0.12, 0, 0)
+      ];
+      const goldParts = [
+        boxGeo(0.14, 0.08, 0.48, 0, -fh + 0.34, 0.16, 0.18, 0, 0),
+        cylGeo(0.13, 0.13, 0.66, 14, 0, -0.12, 0, 0, 0, Math.PI / 2)
+      ];
+      g.add(
+        buildMergedMesh(gunParts, MAT.gunmetal),
+        buildMergedMesh(armorParts, MAT.emerald),
+        buildMergedMesh(goldParts, MAT.gold)
+      );
+      return g;
+    }
+
+    function buildCalf(side) {
+      const g = new THREE.Group();
+      const L = DIM.calfL;
+      const gunParts = [
+        cylGeo(0.22, 0.18, L, 12, 0, -L * 0.5, -0.04),
+        cylGeo(0.06, 0.06, L * 0.72, 10, -0.14, -L * 0.52, -0.34, -0.08, 0, 0),
+        cylGeo(0.06, 0.06, L * 0.72, 10,  0.14, -L * 0.52, -0.34, -0.08, 0, 0),
+        cylGeo(0.24, 0.24, 0.64, 14, 0, -L + 0.12, 0, 0, 0, Math.PI / 2)
+      ];
+      const armorParts = [
+        boxGeo(0.68, L * 0.54, 0.62, 0, -L * 0.34, 0.06, 0.04, 0, 0),
+        boxGeo(0.56, L * 0.42, 0.54, 0, -L * 0.74, 0.04, -0.03, 0, 0),
+        boxGeo(0.32, L * 0.76, 0.18, 0, -L * 0.48, 0.36, 0.03, 0, 0),
+        boxGeo(0.16, L * 0.46, 0.44, side * 0.38, -L * 0.42, -0.04, 0, 0, side * -0.08)
+      ];
+      const goldParts = [
+        boxGeo(0.10, L * 0.68, 0.08, 0, -L * 0.48, 0.44, 0.03, 0, 0),
+        boxGeo(0.72, 0.10, 0.66, 0, -L * 0.60, 0.04),
+        cylGeo(0.16, 0.16, 0.68, 14, 0, -L + 0.12, 0, 0, 0, Math.PI / 2)
+      ];
+      const crimsonParts = [
+        boxGeo(0.18, 0.22, 0.08, side * 0.45, -L * 0.36, 0.04)
+      ];
+      g.add(
+        buildMergedMesh(gunParts, MAT.gunmetal),
+        buildMergedMesh(armorParts, MAT.emerald),
+        buildMergedMesh(goldParts, MAT.gold),
+        buildMergedMesh(crimsonParts, MAT.crimsonArmor)
+      );
+      return g;
+    }
+
+    function buildKneeAssembly(side) {
+      const kneePivot = new THREE.Group();
+      const jointGun = [
+        cylGeo(0.24, 0.24, 0.68, 18, 0, 0, 0, 0, 0, Math.PI / 2),
+        cylGeo(0.16, 0.16, 0.58, 14, 0, -0.18, 0.06, 0, 0, Math.PI / 2)
+      ];
+      const jointGold = [
+        cylGeo(0.19, 0.19, 0.72, 16, 0, 0, 0, 0, 0, Math.PI / 2)
+      ];
+      kneePivot.add(
+        buildMergedMesh(jointGun, MAT.gunmetal),
+        buildMergedMesh(jointGold, MAT.gold)
+      );
+
+      const patellaPivot = new THREE.Group();
+      const patellaShape = new THREE.Shape();
+      patellaShape.moveTo(0, 0.34);
+      patellaShape.lineTo(0.26, 0.20);
+      patellaShape.lineTo(0.22, -0.26);
+      patellaShape.lineTo(0, -0.36);
+      patellaShape.lineTo(-0.22, -0.26);
+      patellaShape.lineTo(-0.26, 0.20);
+      patellaShape.closePath();
+
+      const patellaArmor = buildMergedMesh([
+        extrudeGeo(patellaShape, 0.16, 0.025, 0, 0.04, 0.26)
+      ], MAT.emerald);
+      const patellaGold = buildMergedMesh([
+        boxGeo(0.12, 0.44, 0.06, 0, 0.05, 0.43),
+        boxGeo(0.26, 0.08, 0.06, 0, 0.22, 0.42)
+      ], MAT.gold);
+      patellaPivot.add(patellaArmor, patellaGold);
+      kneePivot.add(patellaPivot);
+
+      return { kneePivot, patellaPivot };
+    }
+
+    function buildThigh(side) {
+      const g = new THREE.Group();
+      const L = DIM.thighL;
+      const gunParts = [
+        cylGeo(0.24, 0.21, L, 12, 0, -L * 0.5, 0),
+        cylGeo(0.25, 0.25, 0.54, 14, 0, -0.10, 0, 0, 0, Math.PI / 2)
+      ];
+      const armorParts = [
+        boxGeo(0.68, L * 0.78, 0.68, 0, -L * 0.46, 0.02),
+        boxGeo(0.54, L * 0.68, 0.16, 0, -L * 0.45, 0.36, 0.04, 0, 0),
+        boxGeo(0.14, L * 0.64, 0.50, side * 0.36, -L * 0.46, 0, 0, 0, side * -0.05)
+      ];
+      const goldParts = [
+        boxGeo(0.70, 0.09, 0.70, 0, -L * 0.16, 0.02),
+        boxGeo(0.10, L * 0.56, 0.06, side * 0.43, -L * 0.46, 0.06)
+      ];
+      g.add(
+        buildMergedMesh(gunParts, MAT.gunmetal),
+        buildMergedMesh(armorParts, MAT.emerald),
+        buildMergedMesh(goldParts, MAT.gold)
+      );
+      return g;
+    }
+
+    function buildPelvisAndTassets() {
+      const pelvisPivot = new THREE.Group();
+      pelvisPivot.position.set(0, DIM.pelvisY, 0);
+
+      const gunParts = [
+        cylGeo(0.20, 0.20, 1.56, 14, 0, -0.05, 0, 0, 0, Math.PI / 2),
+        boxGeo(1.16, 0.46, 0.76, 0, 0.04, 0)
+      ];
+      const emeraldParts = [
+        boxGeo(0.42, 0.68, 0.52, 0, -0.14, 0.24, -0.12, 0, 0)
+      ];
+      const goldParts = [
+        boxGeo(1.22, 0.14, 0.84, 0, 0.24, 0),
+        boxGeo(0.14, 0.58, 0.08, 0, -0.14, 0.50, -0.12, 0, 0),
+        boxGeo(0.24, 0.16, 0.10, 0, 0.24, 0.43)
+      ];
+      pelvisPivot.add(
+        buildMergedMesh(gunParts, MAT.gunmetal),
+        buildMergedMesh(emeraldParts, MAT.emerald),
+        buildMergedMesh(goldParts, MAT.gold)
+      );
+
+      const skirtConfigs = [
+        { side: -1, x: -0.46, z: 0.42, w: 0.44, h: 1.05, axis: 'x', baseRot: -0.12 },
+        { side:  1, x:  0.46, z: 0.42, w: 0.44, h: 1.05, axis: 'x', baseRot: -0.12 },
+        { side: -1, x: -0.74, z: 0.0,  w: 0.68, h: 1.18, axis: 'z', baseRot: -0.14 },
+        { side:  1, x:  0.74, z: 0.0,  w: 0.68, h: 1.18, axis: 'z', baseRot:  0.14 }
+      ];
+
+      skirtConfigs.forEach(cfg => {
+        const pivot = new THREE.Group();
+        pivot.position.set(cfg.x, 0.16, cfg.z);
+        if (cfg.axis === 'x') pivot.rotation.x = cfg.baseRot;
+        else pivot.rotation.z = cfg.baseRot;
+
+        const plate = buildMergedMesh([
+          cfg.axis === 'x'
+            ? boxGeo(cfg.w, cfg.h, 0.10, 0, -cfg.h * 0.5, 0)
+            : boxGeo(0.10, cfg.h, cfg.w, 0, -cfg.h * 0.5, 0)
+        ], MAT.emerald);
+
+        const trim = buildMergedMesh([
+          cfg.axis === 'x'
+            ? boxGeo(cfg.w + 0.04, 0.10, 0.13, 0, -cfg.h + 0.06, 0)
+            : boxGeo(0.13, 0.10, cfg.w + 0.04, 0, -cfg.h + 0.06, 0),
+          cfg.axis === 'x'
+            ? boxGeo(0.08, cfg.h * 0.72, 0.13, 0, -cfg.h * 0.48, 0)
+            : boxGeo(0.13, cfg.h * 0.72, 0.08, 0, -cfg.h * 0.48, 0)
+        ], MAT.gold);
+
+        pivot.add(plate, trim);
+        pelvisPivot.add(pivot);
+        Mecha.tassets.push({ pivot, cfg });
+      });
+
+      return pelvisPivot;
+    }
+
+    function buildWaist() {
+      const waistPivot = new THREE.Group();
+      waistPivot.position.set(0, 0.28, 0);
+      const H = DIM.waistH;
+
+      const gunParts = [
+        cylGeo(0.46, 0.42, H, 16, 0, H * 0.5, -0.02),
+        boxGeo(0.76, H * 0.24, 0.62, 0, H * 0.30, 0.04),
+        boxGeo(0.84, H * 0.24, 0.66, 0, H * 0.62, 0.05)
+      ];
+      const chromeParts = [
+        cylGeo(0.042, 0.042, H * 0.96, 10, -0.48, H * 0.5, 0.22, 0, 0, -0.14),
+        cylGeo(0.042, 0.042, H * 0.96, 10,  0.48, H * 0.5, 0.22, 0, 0,  0.14),
+        cylGeo(0.042, 0.042, H * 0.96, 10, -0.46, H * 0.5, -0.22, 0, 0, -0.12),
+        cylGeo(0.042, 0.042, H * 0.96, 10,  0.46, H * 0.5, -0.22, 0, 0,  0.12)
+      ];
+      const goldParts = [
+        boxGeo(0.28, 0.14, 0.10, 0, H * 0.46, 0.38)
+      ];
+      waistPivot.add(
+        buildMergedMesh(gunParts, MAT.gunmetal),
+        buildMergedMesh(chromeParts, MAT.chrome),
+        buildMergedMesh(goldParts, MAT.gold)
+      );
+      return waistPivot;
+    }
+
+    function buildChestAndBaguaCore() {
+      const chestPivot = new THREE.Group();
+      chestPivot.position.set(0, DIM.waistH, 0);
+      const H = DIM.chestH;
+
+      const chestEmerald = [
+        boxGeo(2.38, H * 0.62, 1.32, 0, H * 0.64, 0.04),
+        boxGeo(1.76, H * 0.44, 1.12, 0, H * 0.24, 0.02),
+        boxGeo(0.92, 0.88, 0.38, -0.68, H * 0.64, 0.64, -0.14, 0.24, 0),
+        boxGeo(0.92, 0.88, 0.38,  0.68, H * 0.64, 0.64, -0.14, -0.24, 0),
+        boxGeo(0.96, 0.26, 0.86, 0, H + 0.06, -0.02)
+      ];
+      const chestGun = [
+        cylGeo(0.36, 0.36, 3.24, 16, 0, DIM.shoulderY, 0, 0, 0, Math.PI / 2),
+        boxGeo(1.36, 1.18, 0.48, 0, H * 0.58, -0.78),
+        cylGeo(0.16, 0.22, 0.32, 12, -0.44, H * 0.26, -0.96, -0.35, 0, 0),
+        cylGeo(0.16, 0.22, 0.32, 12,  0.44, H * 0.26, -0.96, -0.35, 0, 0)
+      ];
+      const chestGold = [
+        boxGeo(2.44, 0.10, 1.36, 0, H * 0.94, 0.04),
+        boxGeo(0.84, 0.08, 0.14, -0.68, H * 0.82, 0.82, -0.14, 0.24, 0),
+        boxGeo(0.84, 0.08, 0.14,  0.68, H * 0.82, 0.82, -0.14, -0.24, 0),
+        boxGeo(1.02, 0.08, 0.90, 0, H + 0.18, -0.02)
+      ];
+
+      chestPivot.add(
+        buildMergedMesh(chestEmerald, MAT.emerald),
+        buildMergedMesh(chestGun, MAT.gunmetal),
+        buildMergedMesh(chestGold, MAT.gold)
+      );
+
+      const coreGroup = new THREE.Group();
+      coreGroup.position.set(0, H * 0.56, 0.84);
+
+      const octagonGeo = new THREE.CylinderGeometry(0.56, 0.60, 0.16, 8);
+      octagonGeo.rotateX(Math.PI / 2);
+      octagonGeo.rotateZ(Math.PI / 8);
+      const bezelMesh = new THREE.Mesh(octagonGeo, MAT.gold);
+      coreGroup.add(bezelMesh);
+
+      const cavity = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.42, 0.18, 24).rotateX(Math.PI / 2),
+        MAT.gunmetal
+      );
+      cavity.position.z = 0.01;
+      coreGroup.add(cavity);
+
+      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.028, 8, 24), MAT.gold);
+      ring1.position.z = 0.09;
+      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.018, 8, 24), MAT.coreGlow);
+      ring2.position.z = 0.10;
+      coreGroup.add(ring1, ring2);
+
+      const coreSphere = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 16), MAT.coreGlow);
+      coreSphere.scale.set(1, 1, 0.45);
+      coreSphere.position.z = 0.09;
+      coreGroup.add(coreSphere);
+
+      const coreLight = new THREE.PointLight(0x00f5d4, 3.2, 4.5);
+      coreLight.position.set(0, 0, 0.45);
+      coreGroup.add(coreLight);
+
+      chestPivot.add(coreGroup);
+      return { chestPivot, coreGroup, ring1, ring2, coreLight };
+    }
+
+    function buildCape(chestPivot) {
+      const capePivot = new THREE.Group();
+      capePivot.position.set(0, DIM.chestH - 0.12, -0.96);
+
+      const clasps = buildMergedMesh([
+        cylGeo(0.11, 0.11, 0.08, 14, -0.72, 0.04, 0.06, Math.PI / 2, 0, 0),
+        cylGeo(0.11, 0.11, 0.08, 14,  0.72, 0.04, 0.06, Math.PI / 2, 0, 0),
+        boxGeo(1.56, 0.10, 0.12, 0, 0.04, 0.04)
+      ], MAT.gold);
+      capePivot.add(clasps);
+
+      const wSeg = 24, hSeg = 20;
+      const capeGeo = new THREE.PlaneGeometry(2.35, 5.45, wSeg, hSeg);
+      capeGeo.translate(0, -2.725, 0);
+      const pos = capeGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const v = Math.abs(y) / 5.45;
+        const widthScale = 0.72 + v * 0.46;
+        const nx = x * widthScale;
+        const wave = Math.cos((x / 1.18) * Math.PI * 3.0) * 0.09 * (0.25 + v * 0.75);
+        const backCurve = -v * v * 0.38;
+        pos.setXYZ(i, nx, y, backCurve + wave);
+      }
+      capeGeo.computeVertexNormals();
+      const capeMesh = new THREE.Mesh(capeGeo, MAT.crimsonFabric);
+      capeMesh.castShadow = true;
+      capeMesh.receiveShadow = true;
+      capePivot.add(capeMesh);
+
+      chestPivot.add(capePivot);
+      return capePivot;
+    }
+
+    function buildGuanYuHead() {
+      const neckPivot = new THREE.Group();
+      neckPivot.position.set(0, DIM.neckBaseY, 0);
+
+      const neckMesh = buildMergedMesh([
+        cylGeo(0.21, 0.25, 0.48, 16, 0, 0.18, 0)
+      ], MAT.gunmetal);
+      const neckPistons = buildMergedMesh([
+        cylGeo(0.036, 0.04, 0.44, 10, -0.16, 0.18, 0.06, -0.1, 0, -0.14),
+        cylGeo(0.036, 0.04, 0.44, 10,  0.16, 0.18, 0.06, -0.1, 0,  0.14)
+      ], MAT.gold);
+      neckPivot.add(neckMesh, neckPistons);
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 0.36, 0.02);
+      neckPivot.add(headGroup);
+
+      const skull = buildMergedMesh([
+        boxGeo(0.54, 0.54, 0.56, 0, 0.24, 0)
+      ], MAT.gunmetal);
+      headGroup.add(skull);
+
+      const noseShape = new THREE.Shape();
+      noseShape.moveTo(0, 0.13);
+      noseShape.lineTo(0.052, 0.03);
+      noseShape.lineTo(0.04, -0.12);
+      noseShape.lineTo(0, -0.15);
+      noseShape.lineTo(-0.04, -0.12);
+      noseShape.lineTo(-0.052, 0.03);
+      noseShape.closePath();
+
+      const cheekShape = new THREE.Shape();
+      cheekShape.moveTo(0, 0.08);
+      cheekShape.lineTo(0.21, 0.10);
+      cheekShape.lineTo(0.24, -0.06);
+      cheekShape.lineTo(0.13, -0.17);
+      cheekShape.lineTo(0.02, -0.15);
+      cheekShape.closePath();
+
+      const faceParts = [
+        extrudeGeo(noseShape, 0.09, 0.014, 0, 0.21, 0.27),
+        extrudeGeo(cheekShape, 0.065, 0.012, 0.03, 0.18, 0.29, 0, 0.40, 0),
+        (() => {
+          const g = extrudeGeo(cheekShape, 0.065, 0.012, 0, 0, 0);
+          g.scale(-1, 1, 1);
+          const m = new THREE.Matrix4().compose(
+            new THREE.Vector3(-0.03, 0.18, 0.29),
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -0.40, 0)),
+            new THREE.Vector3(1, 1, 1)
+          );
+          g.applyMatrix4(m);
+          return g;
+        })()
+      ];
+      headGroup.add(buildMergedMesh(faceParts, MAT.crimsonArmor));
+
+      [-1, 1].forEach(side => {
+        const eyeShape = new THREE.Shape();
+        eyeShape.moveTo(0, 0);
+        eyeShape.lineTo(0.145, 0.035);
+        eyeShape.lineTo(0.175, 0.052);
+        eyeShape.lineTo(0.125, 0.012);
+        eyeShape.lineTo(0.01, -0.01);
+        eyeShape.closePath();
+        const eyeMesh = new THREE.Mesh(new THREE.ShapeGeometry(eyeShape), MAT.eyeGlow);
+        eyeMesh.position.set(side * 0.052, 0.265, 0.33);
+        eyeMesh.rotation.y = side * 0.24;
+        eyeMesh.scale.x = side;
+        headGroup.add(eyeMesh);
+      });
+
+      const browShape = new THREE.Shape();
+      browShape.moveTo(0, 0.02);
+      browShape.lineTo(0.31, 0.085);
+      browShape.lineTo(0.33, 0.038);
+      browShape.lineTo(0, -0.028);
+      browShape.lineTo(-0.33, 0.038);
+      browShape.lineTo(-0.31, 0.085);
+      browShape.closePath();
+
+      const domeGeo = new THREE.SphereGeometry(0.36, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.56);
+      domeGeo.scale(0.96, 1.08, 1.06);
+      domeGeo.translate(0, 0.33, -0.01);
+
+      const helmetEmerald = [
+        extrudeGeo(browShape, 0.13, 0.015, 0, 0.315, 0.25, 0.16, 0, 0),
+        domeGeo,
+        boxGeo(0.065, 0.40, 0.32, -0.33, 0.18, -0.02, 0, 0, -0.12),
+        boxGeo(0.065, 0.40, 0.32,  0.33, 0.18, -0.02, 0, 0,  0.12)
+      ];
+
+      const crestArch = new THREE.TorusGeometry(0.365, 0.02, 8, 22, Math.PI);
+      crestArch.rotateY(Math.PI / 2);
+      crestArch.translate(0, 0.34, -0.01);
+
+      const frontCrestShape = new THREE.Shape();
+      frontCrestShape.moveTo(0, 0.15);
+      frontCrestShape.lineTo(0.11, 0.07);
+      frontCrestShape.lineTo(0.15, -0.03);
+      frontCrestShape.lineTo(0, -0.055);
+      frontCrestShape.lineTo(-0.15, -0.03);
+      frontCrestShape.lineTo(-0.11, 0.07);
+      frontCrestShape.closePath();
+
+      const helmetGold = [
+        crestArch,
+        cylGeo(0.048, 0.075, 0.08, 12, 0, 0.72, -0.01),
+        extrudeGeo(frontCrestShape, 0.055, 0.014, 0, 0.41, 0.30, -0.18, 0, 0),
+        boxGeo(0.075, 0.42, 0.045, -0.33, 0.18, 0.14, 0, 0, -0.12),
+        boxGeo(0.075, 0.42, 0.045,  0.33, 0.18, 0.14, 0, 0,  0.12),
+        cylGeo(0.07, 0.08, 0.08, 14, -0.35, 0.28, 0, 0, 0, Math.PI / 2),
+        cylGeo(0.07, 0.08, 0.08, 14,  0.35, 0.28, 0, 0, 0, Math.PI / 2)
+      ];
+
+      const helmetCrimson = [
+        new THREE.ConeGeometry(0.034, 0.15, 12).translate(0, 0.82, -0.01)
+      ];
+
+      headGroup.add(
+        buildMergedMesh(helmetEmerald, MAT.emerald),
+        buildMergedMesh(helmetGold, MAT.gold),
+        buildMergedMesh(helmetCrimson, MAT.crimsonArmor)
+      );
+
+      // —— 冲天雉尾翎（上段 + 梢段双节，加长后掠成优雅长弧，相位滞后弧线摆动）——
+      // 与 React 主工程一致：单一局部几何 + 左右镜像 scale.x，梢段挂点精确接续上段末端。
+      const plumeUpperGeoShared = createRibbonGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0.03, 0.30, -0.14),
+          new THREE.Vector3(0.07, 0.62, -0.36),
+          new THREE.Vector3(0.12, 0.92, -0.62)
+        ]), 0.06, 0.014, 24);
+      const plumeLowerGeoShared = createRibbonGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0.04, 0.28, -0.22),
+          new THREE.Vector3(0.09, 0.56, -0.52),
+          new THREE.Vector3(0.13, 0.84, -0.92)
+        ]), 0.05, 0.012, 24);
+      const plumeLowerOffset = new THREE.Vector3(0.12, 0.92, -0.62);
+      const plumeRootCollarGeo = new THREE.CylinderGeometry(0.05, 0.054, 0.11, 10).translate(0, 0.04, 0);
+      const plumeTipCollarGeo = new THREE.CylinderGeometry(0.042, 0.048, 0.09, 10).translate(0, 0.02, -0.02);
+      [-1, 1].forEach(side => {
+        const plumeRoot = new THREE.Group();
+        plumeRoot.position.set(side * 0.24, 0.55, -0.08);
+        plumeRoot.scale.set(side, 1, 1);
+
+        const upperPivot = new THREE.Group();
+        upperPivot.add(new THREE.Mesh(plumeRootCollarGeo, MAT.gold));
+        upperPivot.add(new THREE.Mesh(plumeUpperGeoShared, MAT.gold));
+
+        const lowerPivot = new THREE.Group();
+        lowerPivot.position.copy(plumeLowerOffset);
+        lowerPivot.add(new THREE.Mesh(plumeTipCollarGeo, MAT.gold));
+        lowerPivot.add(new THREE.Mesh(plumeLowerGeoShared, MAT.gold));
+        upperPivot.add(lowerPivot);
+
+        plumeRoot.add(upperPivot);
+        headGroup.add(plumeRoot);
+        Mecha.plumes.push({ root: plumeRoot, upper: upperPivot, lower: lowerPivot, side });
+      });
+
+      // —— 五绺前拱后垂美髯（每束独立长度缩放 + 上/梢双段，相位滞后弧线摆动）——
+      // 与 React 主工程一致：共享局部几何，梢段挂点 = 上段末端，靠束级 scale.y 统一缩放，
+      // 彻底消除「束越短、上下段越错位」的接缝。
+      const beardRoot = new THREE.Group();
+      beardRoot.position.set(0, 0.02, 0.26);
+      const beardLengthScales = [0.86, 1.0, 1.1, 1.0, 0.86];
+      const beardMountX = [-0.19, -0.095, 0, 0.095, 0.19];
+      const beardUpperGeoShared = createRibbonGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, -0.22, 0.10),
+          new THREE.Vector3(0, -0.46, 0.15),
+          new THREE.Vector3(0, -0.66, 0.16)
+        ]), 0.055, 0.012, 18);
+      const beardLowerGeoShared = createRibbonGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(0, -0.24, 0.04),
+          new THREE.Vector3(0, -0.50, -0.02),
+          new THREE.Vector3(0, -0.74, -0.10)
+        ]), 0.046, 0.011, 18);
+      const beardLowerOffset = new THREE.Vector3(0, -0.66, 0.16);
+      for (let i = 0; i < 5; i++) {
+        const strandRoot = new THREE.Group();
+        strandRoot.position.set(beardMountX[i], 0, 0.02);
+        strandRoot.scale.set(1, beardLengthScales[i], 1);
+
+        const upperPivot = new THREE.Group();
+        upperPivot.add(new THREE.Mesh(beardUpperGeoShared, MAT.beardSteel));
+
+        const lowerPivot = new THREE.Group();
+        lowerPivot.position.copy(beardLowerOffset);
+        lowerPivot.add(new THREE.Mesh(beardLowerGeoShared, MAT.beardSteel));
+        upperPivot.add(lowerPivot);
+
+        strandRoot.add(upperPivot);
+        beardRoot.add(strandRoot);
+        Mecha.beardStrands.push({ upper: upperPivot, lower: lowerPivot, index: i });
+      }
+      headGroup.add(beardRoot);
+
+      return { neckPivot, headGroup };
+    }
+
+    function buildArmAndPauldron(side) {
+      const shoulderPivot = new THREE.Group();
+      shoulderPivot.position.set(side * DIM.shoulderX, DIM.shoulderY, 0);
+
+      shoulderPivot.add(buildMergedMesh([
+        cylGeo(0.28, 0.28, 0.44, 16, 0, 0, 0, 0, 0, Math.PI / 2)
+      ], MAT.gunmetal));
+
+      const pauldronPivot = new THREE.Group();
+      pauldronPivot.position.set(side * 0.20, 0.14, 0);
+
+      const pShape = new THREE.Shape();
+      pShape.moveTo(-0.42, 0.36);
+      pShape.lineTo(0.42, 0.36);
+      pShape.lineTo(0.54, -0.18);
+      pShape.lineTo(0.32, -0.44);
+      pShape.lineTo(-0.32, -0.44);
+      pShape.lineTo(-0.54, -0.18);
+      pShape.closePath();
+
+      const pEmerald = [
+        extrudeGeo(pShape, 0.72, 0.03, 0, 0.04, -0.36),
+        boxGeo(0.68, 0.24, 0.76, side * 0.24, -0.46, 0, 0, 0, side * -0.18),
+        boxGeo(0.58, 0.22, 0.68, side * 0.32, -0.68, 0, 0, 0, side * -0.24)
+      ];
+      const pGold = [
+        boxGeo(0.76, 0.10, 0.80, side * 0.08, 0.40, 0, 0, 0, side * -0.12),
+        boxGeo(0.14, 0.36, 0.56, side * 0.52, -0.06, 0),
+        boxGeo(0.16, 0.14, 0.18, side * 0.54, -0.22,  0.16),
+        boxGeo(0.16, 0.14, 0.18, side * 0.54, -0.22, -0.16),
+        boxGeo(0.62, 0.08, 0.72, side * 0.34, -0.78, 0, 0, 0, side * -0.24)
+      ];
+      const pCrimson = [
+        boxGeo(0.15, 0.14, 0.24, side * 0.53, 0.06, 0)
+      ];
+
+      pauldronPivot.add(
+        buildMergedMesh(pEmerald, MAT.emerald),
+        buildMergedMesh(pGold, MAT.gold),
+        buildMergedMesh(pCrimson, MAT.crimsonArmor)
+      );
+      shoulderPivot.add(pauldronPivot);
+
+      const uL = DIM.upperArmL;
+      const upperArmGroup = new THREE.Group();
+      upperArmGroup.add(
+        buildMergedMesh([cylGeo(0.18, 0.16, uL, 12, 0, -uL * 0.5, 0)], MAT.gunmetal),
+        buildMergedMesh([boxGeo(0.46, uL * 0.68, 0.46, 0, -uL * 0.52, 0)], MAT.emerald),
+        buildMergedMesh([boxGeo(0.48, 0.08, 0.48, 0, -uL * 0.24, 0)], MAT.gold)
+      );
+      shoulderPivot.add(upperArmGroup);
+
+      const elbowPivot = new THREE.Group();
+      elbowPivot.position.set(0, -uL, 0);
+      elbowPivot.add(
+        buildMergedMesh([cylGeo(0.19, 0.19, 0.48, 14, 0, 0, 0, 0, 0, Math.PI / 2)], MAT.gunmetal),
+        buildMergedMesh([cylGeo(0.14, 0.14, 0.52, 14, 0, 0, 0, 0, 0, Math.PI / 2)], MAT.gold)
+      );
+      upperArmGroup.add(elbowPivot);
+
+      const fL = DIM.foreArmL;
+      const foreArmGroup = new THREE.Group();
+      foreArmGroup.add(
+        buildMergedMesh([cylGeo(0.16, 0.14, fL, 12, 0, -fL * 0.5, 0)], MAT.gunmetal),
+        buildMergedMesh([
+          boxGeo(0.50, fL * 0.78, 0.52, 0, -fL * 0.48, 0),
+          boxGeo(0.12, fL * 0.84, 0.40, side * 0.29, -fL * 0.48, 0)
+        ], MAT.emerald),
+        buildMergedMesh([
+          boxGeo(0.54, 0.09, 0.56, 0, -fL * 0.84, 0),
+          boxGeo(0.14, fL * 0.68, 0.08, side * 0.34, -fL * 0.48, 0)
+        ], MAT.gold)
+      );
+      elbowPivot.add(foreArmGroup);
+
+      const wristPivot = new THREE.Group();
+      wristPivot.position.set(0, -fL, 0);
+      foreArmGroup.add(wristPivot);
+
+      const palm = buildMergedMesh([
+        boxGeo(0.24, 0.26, 0.32, 0, -0.14, 0)
+      ], MAT.gunmetal);
+      const backPlate = buildMergedMesh([
+        boxGeo(0.08, 0.24, 0.30, side * 0.13, -0.14, 0)
+      ], MAT.emerald);
+      wristPivot.add(palm, backPlate);
+
+      const fingerList = [];
+      for (let i = 0; i < 4; i++) {
+        const zOff = 0.11 - i * 0.074;
+        const p1 = new THREE.Group();
+        p1.position.set(side * 0.04, -0.27, zOff);
+        p1.add(buildMergedMesh([boxGeo(0.075, 0.13, 0.062, 0, -0.065, 0)], MAT.gunmetal));
+
+        const p2 = new THREE.Group();
+        p2.position.set(0, -0.13, 0);
+        p2.add(buildMergedMesh([boxGeo(0.068, 0.12, 0.058, 0, -0.06, 0)], MAT.gunmetal));
+        p1.add(p2);
+
+        wristPivot.add(p1);
+        fingerList.push({ p1, p2, side, isThumb: false });
+      }
+      const thumbP1 = new THREE.Group();
+      thumbP1.position.set(-side * 0.08, -0.14, 0.16);
+      thumbP1.add(buildMergedMesh([boxGeo(0.075, 0.14, 0.075, 0, -0.07, 0)], MAT.gunmetal));
+      wristPivot.add(thumbP1);
+      fingerList.push({ p1: thumbP1, p2: null, side, isThumb: true });
+
+      return { shoulderPivot, pauldronPivot, elbowPivot, wristPivot, fingerList };
+    }
+
+    function buildGreenDragonHalberd() {
+      const weaponGroup = new THREE.Group();
+
+      const shaftParts = [
+        cylGeo(0.075, 0.075, 9.2, 8, 0, 0.4, 0)
+      ];
+      const goldRings = [];
+      for (let y = -3.8; y <= 4.6; y += 0.85) {
+        goldRings.push(cylGeo(0.092, 0.092, 0.11, 12, 0, y, 0));
+      }
+      const tailSpike = [
+        new THREE.ConeGeometry(0.13, 0.65, 6).rotateX(Math.PI).translate(0, -4.52, 0)
+      ];
+      goldRings.push(cylGeo(0.14, 0.10, 0.16, 8, 0, -4.16, 0));
+
+      const dragonGuard = [
+        boxGeo(0.32, 0.62, 0.46, 0, 5.15, 0.06),
+        boxGeo(0.24, 0.36, 0.36, 0, 5.26, 0.34, 0.25, 0, 0),
+        boxGeo(0.06, 0.56, 0.10, -0.14, 5.38, -0.22, -0.55, 0, -0.15),
+        boxGeo(0.06, 0.56, 0.10,  0.14, 5.38, -0.22, -0.55, 0,  0.15)
+      ];
+      const dragonEyes = [
+        new THREE.SphereGeometry(0.038, 10, 8).translate(-0.14, 5.32, 0.28),
+        new THREE.SphereGeometry(0.038, 10, 8).translate( 0.14, 5.32, 0.28)
+      ];
+
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(0, 0);
+      bladeShape.lineTo(0.26, 0.15);
+      bladeShape.quadraticCurveTo(0.76, 1.35, 0.64, 2.75);
+      bladeShape.quadraticCurveTo(0.52, 3.45, 0.12, 3.95);
+      bladeShape.lineTo(-0.16, 3.25);
+      bladeShape.lineTo(-0.28, 2.95);
+      bladeShape.lineTo(-0.18, 2.65);
+      bladeShape.lineTo(-0.30, 2.25);
+      bladeShape.lineTo(-0.18, 1.90);
+      bladeShape.lineTo(-0.28, 1.45);
+      bladeShape.lineTo(-0.16, 0.20);
+      bladeShape.closePath();
+
+      const bladeMainGeo = new THREE.ExtrudeGeometry(bladeShape, {
+        depth: 0.055, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.016, bevelSegments: 2
+      });
+      bladeMainGeo.rotateY(Math.PI / 2);
+      bladeMainGeo.translate(-0.0275, 5.35, 0.04);
+
+      const edgeShape = new THREE.Shape();
+      edgeShape.moveTo(0.24, 0.15);
+      edgeShape.quadraticCurveTo(0.76, 1.35, 0.64, 2.75);
+      edgeShape.quadraticCurveTo(0.52, 3.45, 0.12, 3.95);
+      edgeShape.quadraticCurveTo(0.42, 3.30, 0.52, 2.65);
+      edgeShape.quadraticCurveTo(0.62, 1.35, 0.16, 0.15);
+      edgeShape.closePath();
+
+      const edgeGeo = new THREE.ExtrudeGeometry(edgeShape, {
+        depth: 0.024, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 1
+      });
+      edgeGeo.rotateY(Math.PI / 2);
+      edgeGeo.translate(-0.012, 5.35, 0.04);
+
+      weaponGroup.add(
+        buildMergedMesh(shaftParts, MAT.gunmetal),
+        buildMergedMesh(goldRings.concat(dragonGuard), MAT.gold),
+        buildMergedMesh(tailSpike.concat([bladeMainGeo]), MAT.forgedSteel),
+        buildMergedMesh([edgeGeo], MAT.honedEdge),
+        buildMergedMesh(dragonEyes, MAT.rubyGlow, false, false)
+      );
+
+      let parentTassel = weaponGroup;
+      for (let i = 0; i < 4; i++) {
+        const seg = new THREE.Group();
+        seg.position.set(0, i === 0 ? 4.92 : -0.26, i === 0 ? -0.26 : 0);
+        const r = 0.065 * (1 - i * 0.14);
+        seg.add(new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r, 0.26, 10).translate(0, -0.13, 0), MAT.crimsonFabric));
+        parentTassel.add(seg);
+        Mecha.tasselLinks.push(seg);
+        parentTassel = seg;
+      }
+
+      return weaponGroup;
+    }
+
+    // =========================================================================
+    // 6. 组装全身骨骼树
+    // =========================================================================
+    const pelvisPivot = buildPelvisAndTassets();
+    Mecha.root.add(pelvisPivot);
+
+    [-1, 1].forEach(side => {
+      const hipPivot = new THREE.Group();
+      hipPivot.position.set(side * DIM.hipOffsetX, -0.05, 0);
+      pelvisPivot.add(hipPivot);
+
+      const thigh = buildThigh(side);
+      hipPivot.add(thigh);
+
+      const { kneePivot, patellaPivot } = buildKneeAssembly(side);
+      kneePivot.position.set(0, -DIM.thighL, 0);
+      thigh.add(kneePivot);
+
+      const calf = buildCalf(side);
+      kneePivot.add(calf);
+
+      const anklePivot = new THREE.Group();
+      anklePivot.position.set(0, -DIM.calfL, 0);
+      calf.add(anklePivot);
+
+      const foot = buildFoot(side);
+      anklePivot.add(foot);
+
+      Mecha.hips.push(hipPivot);
+      Mecha.knees.push({ kneePivot, patellaPivot });
+      Mecha.ankles.push(anklePivot);
+
+      registerAssemblyPart(thigh, new THREE.Vector3(side * 2.5, 1.5, 0));
+      registerAssemblyPart(calf, new THREE.Vector3(side * 2.5, -1.5, 0));
+    });
+
+    const waistPivot = buildWaist();
+    pelvisPivot.add(waistPivot);
+
+    const { chestPivot, coreGroup, ring1, ring2, coreLight } = buildChestAndBaguaCore();
+    waistPivot.add(chestPivot);
+    registerAssemblyPart(chestPivot, new THREE.Vector3(0, 3.2, -2.0));
+
+    const capePivot = buildCape(chestPivot);
+    const { neckPivot, headGroup } = buildGuanYuHead();
+    chestPivot.add(neckPivot);
+    registerAssemblyPart(headGroup, new THREE.Vector3(0, 3.5, 0));
+
+    const leftArm = buildArmAndPauldron(1);
+    const rightArm = buildArmAndPauldron(-1);
+    chestPivot.add(leftArm.shoulderPivot, rightArm.shoulderPivot);
+    registerAssemblyPart(leftArm.pauldronPivot, new THREE.Vector3(3.2, 2.0, 0));
+    registerAssemblyPart(rightArm.pauldronPivot, new THREE.Vector3(-3.2, 2.0, 0));
+
+    const halberd = buildGreenDragonHalberd();
+    Mecha.root.add(halberd);
+    registerAssemblyPart(halberd, new THREE.Vector3(-4.5, 4.0, 2.0));
+
+    // =========================================================================
+    // 7. 组装状态机 & 相机预设系统 (绝对正视 + 零抖动)
+    // =========================================================================
+    const hudOverlay = document.getElementById('hud-overlay');
+    const state = {
+      phase: 'ASSEMBLING',
+      assemblyTime: 0,
+      assemblyDuration: 2.3,
+      alignTime: 0,
+      alignDuration: 0.75,
+      pose: 'idle',
+      poseBlend: 1,
+      actionTime: 0,
+      camTargetPos: new THREE.Vector3(0, 5.5, 20.8),
+      camLookAt: new THREE.Vector3(0, 5.35, 0),
+      camLerping: false,
+      shakeTimer: 0,
+      wireframe: false
+    };
+
+    function startAssembly() {
+      state.phase = 'ASSEMBLING';
+      state.assemblyTime = 0;
+      hudOverlay.classList.remove('visible');
+      controls.enabled = false;
+      Mecha.root.rotation.set(0, 0, 0);
+      camera.position.set(6.5, 7.2, 23.5);
+      controls.target.set(0, 5.35, 0);
+    }
+    startAssembly();
+
+    document.getElementById('btn-enter-hud').addEventListener('click', () => {
+      hudOverlay.classList.remove('visible');
+    });
+
+    document.getElementById('btn-reassemble').addEventListener('click', () => {
+      setPose('idle');
+      startAssembly();
+    });
+
+    const btnWire = document.getElementById('btn-wireframe');
+    btnWire.addEventListener('click', () => {
+      state.wireframe = !state.wireframe;
+      btnWire.classList.toggle('active', state.wireframe);
+      ALL_MATERIALS.forEach(m => { if ('wireframe' in m) m.wireframe = state.wireframe; });
+    });
+
+    document.querySelectorAll('[data-cam]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.cam;
+        if (mode === 'head') {
+          state.camTargetPos.set(0, 9.25, 4.2);
+          state.camLookAt.set(0, 9.15, 0);
+        } else if (mode === 'core') {
+          state.camTargetPos.set(0, 7.55, 5.2);
+          state.camLookAt.set(0, 7.45, 0.5);
+        } else {
+          Mecha.root.rotation.set(0, 0, 0);
+          state.camTargetPos.set(0, 5.5, 20.8);
+          state.camLookAt.set(0, 5.35, 0);
+        }
+        state.camLerping = true;
+      });
+    });
+
+    controls.addEventListener('start', () => { state.camLerping = false; });
+
+    // =========================================================================
+    // 8. 中国武术动力学动作系统
+    // =========================================================================
+    const poseButtons = document.querySelectorAll('[data-pose]');
+    function setPose(newPose) {
+      if (state.pose === newPose) return;
+      state.pose = newPose;
+      state.actionTime = 0;
+      poseButtons.forEach(b => b.classList.toggle('active', b.dataset.pose === newPose));
+    }
+    poseButtons.forEach(btn => btn.addEventListener('click', () => setPose(btn.dataset.pose)));
+
+    const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+    const easeInExpo = t => (t === 0 ? 0 : Math.pow(2, 10 * t - 10));
+    const easeOutBack = t => {
+      const c1 = 1.70158, c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    };
+
+    function applyFingerCurl(fingerList, curlAmount) {
+      fingerList.forEach(f => {
+        if (f.isThumb) {
+          f.p1.rotation.z = -f.side * (0.25 + curlAmount * 0.65);
+          f.p1.rotation.x = curlAmount * 0.45;
+        } else {
+          f.p1.rotation.z = f.side * (0.12 + curlAmount * 1.25);
+          if (f.p2) f.p2.rotation.z = f.side * (0.15 + curlAmount * 1.35);
+        }
+      });
+    }
+
+    const T = {
+      pelvisY: DIM.pelvisY, pelvisRotY: 0, pelvisRotX: 0,
+      waistRotY: 0, waistRotX: 0,
+      chestRotY: 0, chestRotX: 0,
+      headRotY: 0, headRotX: 0,
+      hipL: [0, 0, 0], kneeL: 0,
+      hipR: [0, 0, 0], kneeR: 0,
+      shL: [0, 0, 0], elL: 0, wrL: [0, 0, 0], curlL: 0.85,
+      shR: [0, 0, 0], elR: 0, wrR: [0, 0, 0], curlR: 0.95,
+      halberdMode: 'hold',
+      capeX: 0.08
+    };
+
+    function computePoseTargets(dt) {
+      state.actionTime += dt;
+      const t = state.actionTime;
+
+      T.pelvisY = DIM.pelvisY; T.pelvisRotY = 0; T.pelvisRotX = 0;
+      T.waistRotY = 0; T.waistRotX = 0;
+      T.chestRotY = 0; T.chestRotX = 0;
+      T.headRotY = 0; T.headRotX = 0;
+      T.hipL = [-0.04, 0.06, -0.04]; T.kneeL = 0.08;
+      T.hipR = [-0.04, -0.06, 0.04]; T.kneeR = 0.08;
+      T.halberdMode = 'hold';
+      T.capeX = 0.08 + Math.sin(t * 1.8) * 0.025;
+
+      if (state.pose === 'idle') {
+        const breath = Math.sin(t * 2.0);
+        T.pelvisY = DIM.pelvisY - 0.04 + breath * 0.025;
+        T.chestRotX = -0.02 + breath * 0.015;
+        T.headRotX = 0.02 - breath * 0.01;
+        T.shL = [0.05, 0, 0.14];
+        T.elL = -0.24;
+        T.wrL = [0, 0, 0];
+        T.curlL = 0.65;
+        T.shR = [-0.26, 0, -0.16];
+        T.elR = -0.52;
+        T.wrR = [0.15, 0, 0];
+        T.curlR = 0.96;
+      } else if (state.pose === 'salute') {
+        const s = Math.min(1, t / 0.55);
+        const k = easeOutCubic(s);
+        T.pelvisY = DIM.pelvisY - 0.12 * k;
+        T.chestRotX = 0.04 * k;
+        T.headRotX = 0.05 * k;
+        T.halberdMode = 'planted';
+
+        T.shL = [-0.82 * k,  0.34 * k,  0.38 * k];
+        T.elL = -1.38 * k;
+        T.wrL = [0.2 * k, -0.45 * k, -0.3 * k];
+        T.curlL = 0.04;
+
+        T.shR = [-0.78 * k, -0.32 * k, -0.36 * k];
+        T.elR = -1.32 * k;
+        T.wrR = [0.15 * k, 0.42 * k, 0.25 * k];
+        T.curlR = 0.98;
+      } else if (state.pose === 'drag') {
+        const s = Math.min(1, t / 0.65);
+        const k = easeOutCubic(s);
+        T.pelvisY = DIM.pelvisY - 0.58 * k;
+        T.pelvisRotY = 0.42 * k;
+        T.waistRotY = 0.22 * k;
+        T.chestRotY = 0.24 * k;
+        T.chestRotX = 0.08 * k;
+        T.headRotY = -0.78 * k;
+
+        T.hipL = [-0.62 * k, 0.12, -0.06]; T.kneeL = 1.05 * k;
+        T.hipR = [0.46 * k, -0.18,  0.08]; T.kneeR = 0.52 * k;
+
+        T.shL = [-0.75 * k, 0.2, 0.35 * k];
+        T.elL = -0.45 * k;
+        T.curlL = 0.15;
+
+        T.shR = [0.72 * k, -0.25 * k, -0.28 * k];
+        T.elR = -0.32 * k;
+        T.wrR = [0.45 * k, 0, 0];
+        T.curlR = 0.98;
+        T.capeX = 0.34 * k + Math.sin(t * 4.2) * 0.05;
+      } else if (state.pose === 'cleave') {
+        const cycle = 2.6;
+        const p = (t % cycle) / cycle;
+
+        if (p < 0.36) {
+          const k = easeOutCubic(p / 0.36);
+          T.pelvisY = DIM.pelvisY - 0.38 * k;
+          T.waistRotY = -0.26 * k;
+          T.chestRotY = -0.28 * k;
+          T.chestRotX = -0.18 * k;
+          T.hipL = [-0.36 * k, 0.1, -0.08]; T.kneeL = 0.68 * k;
+          T.hipR = [-0.32 * k, -0.1, 0.08]; T.kneeR = 0.64 * k;
+
+          T.shR = [-2.25 * k, -0.15 * k, -0.18 * k];
+          T.elR = -0.68 * k;
+          T.shL = [-1.85 * k, 0.28 * k, 0.26 * k];
+          T.elL = -0.82 * k;
+          T.capeX = 0.12;
+        } else if (p < 0.50) {
+          const k = easeInExpo((p - 0.36) / 0.14);
+          T.pelvisY = DIM.pelvisY - 0.38 - 0.32 * k;
+          T.waistRotY = -0.26 + 0.56 * k;
+          T.chestRotY = -0.28 + 0.62 * k;
+          T.chestRotX = -0.18 + 0.42 * k;
+          T.hipL = [-0.36 - 0.22 * k, 0.1, -0.08]; T.kneeL = 0.68 + 0.38 * k;
+          T.hipR = [-0.32 - 0.16 * k, -0.1, 0.08]; T.kneeR = 0.64 + 0.32 * k;
+
+          T.shR = [-2.25 + 1.85 * k, -0.15 + 0.25 * k, -0.18];
+          T.elR = -0.68 + 0.48 * k;
+          T.shL = [-1.85 + 1.55 * k, 0.28, 0.26];
+          T.elL = -0.82 + 0.52 * k;
+          T.capeX = 0.12 + 0.32 * k;
+
+          if (p > 0.48 && state.shakeTimer <= 0) state.shakeTimer = 0.14;
+        } else if (p < 0.62) {
+          T.pelvisY = DIM.pelvisY - 0.70;
+          T.waistRotY = 0.30;
+          T.chestRotY = 0.34;
+          T.chestRotX = 0.24;
+          T.hipL = [-0.58, 0.1, -0.08]; T.kneeL = 1.06;
+          T.hipR = [-0.48, -0.1, 0.08]; T.kneeR = 0.96;
+
+          T.shR = [-0.40, 0.10, -0.18];
+          T.elR = -0.20;
+          T.shL = [-0.30, 0.28, 0.26];
+          T.elL = -0.30;
+          T.capeX = 0.40;
+        } else {
+          const k = easeOutBack((p - 0.62) / 0.38);
+          const inv = 1 - Math.min(1, k);
+          T.pelvisY = DIM.pelvisY - 0.70 * inv;
+          T.waistRotY = 0.30 * inv;
+          T.chestRotY = 0.34 * inv;
+          T.chestRotX = 0.24 * inv;
+          T.hipL = [-0.04 - 0.54 * inv, 0.06, -0.04]; T.kneeL = 0.08 + 0.98 * inv;
+          T.hipR = [-0.04 - 0.44 * inv, -0.06, 0.04]; T.kneeR = 0.08 + 0.88 * inv;
+
+          T.shR = [-0.26 - 0.14 * inv, 0.10 * inv, -0.16];
+          T.elR = -0.52 + 0.32 * inv;
+          T.shL = [0.05 - 0.35 * inv, 0.28 * inv, 0.14 + 0.12 * inv];
+          T.elL = -0.24 - 0.06 * inv;
+          T.capeX = 0.08 + 0.32 * inv;
+        }
+      }
+    }
+
+    const _handWorldPos = new THREE.Vector3();
+    const _handWorldQuat = new THREE.Quaternion();
+    const _footWorldPos = new THREE.Vector3();
+
+    function updateKinematics(dt, elapsed) {
+      computePoseTargets(dt);
+      const damp = 1 - Math.exp(-10 * dt);
+
+      pelvisPivot.position.y = THREE.MathUtils.lerp(pelvisPivot.position.y, T.pelvisY, damp);
+      pelvisPivot.rotation.y = THREE.MathUtils.lerp(pelvisPivot.rotation.y, T.pelvisRotY, damp);
+      waistPivot.rotation.y = THREE.MathUtils.lerp(waistPivot.rotation.y, T.waistRotY, damp);
+      waistPivot.rotation.x = THREE.MathUtils.lerp(waistPivot.rotation.x, T.waistRotX, damp);
+      chestPivot.rotation.y = THREE.MathUtils.lerp(chestPivot.rotation.y, T.chestRotY, damp);
+      chestPivot.rotation.x = THREE.MathUtils.lerp(chestPivot.rotation.x, T.chestRotX, damp);
+      neckPivot.rotation.y = THREE.MathUtils.lerp(neckPivot.rotation.y, T.headRotY, damp);
+      neckPivot.rotation.x = THREE.MathUtils.lerp(neckPivot.rotation.x, T.headRotX, damp);
+
+      const hipTargets = [T.hipL, T.hipR];
+      const kneeTargets = [T.kneeL, T.kneeR];
+      Mecha.hips.forEach((hip, i) => {
+        hip.rotation.x = THREE.MathUtils.lerp(hip.rotation.x, hipTargets[i][0], damp);
+        hip.rotation.y = THREE.MathUtils.lerp(hip.rotation.y, hipTargets[i][1], damp);
+        hip.rotation.z = THREE.MathUtils.lerp(hip.rotation.z, hipTargets[i][2], damp);
+
+        const kObj = Mecha.knees[i];
+        kObj.kneePivot.rotation.x = THREE.MathUtils.lerp(kObj.kneePivot.rotation.x, kneeTargets[i], damp);
+        kObj.patellaPivot.rotation.x = -kObj.kneePivot.rotation.x * 0.45;
+
+        Mecha.ankles[i].rotation.x = -(hip.rotation.x + kObj.kneePivot.rotation.x);
+        Mecha.ankles[i].rotation.z = -hip.rotation.z;
+      });
+
+      Mecha.tassets.forEach(tObj => {
+        const { pivot, cfg } = tObj;
+        if (cfg.axis === 'x') {
+          const legLift = Math.max(0, -(cfg.side < 0 ? Mecha.hips[0].rotation.x : Mecha.hips[1].rotation.x));
+          pivot.rotation.x = cfg.baseRot - legLift * 0.72;
+        } else {
+          const legOut = Math.abs(cfg.side < 0 ? Mecha.hips[0].rotation.z : Mecha.hips[1].rotation.z);
+          pivot.rotation.z = cfg.baseRot + cfg.side * legOut * 0.65;
+        }
+      });
+
+      leftArm.shoulderPivot.rotation.x = THREE.MathUtils.lerp(leftArm.shoulderPivot.rotation.x, T.shL[0], damp);
+      leftArm.shoulderPivot.rotation.y = THREE.MathUtils.lerp(leftArm.shoulderPivot.rotation.y, T.shL[1], damp);
+      leftArm.shoulderPivot.rotation.z = THREE.MathUtils.lerp(leftArm.shoulderPivot.rotation.z, T.shL[2], damp);
+      leftArm.elbowPivot.rotation.x = THREE.MathUtils.lerp(leftArm.elbowPivot.rotation.x, T.elL, damp);
+      leftArm.wristPivot.rotation.set(T.wrL[0], T.wrL[1], T.wrL[2]);
+      leftArm.pauldronPivot.rotation.z = leftArm.shoulderPivot.rotation.z * 0.45;
+      applyFingerCurl(leftArm.fingerList, T.curlL);
+
+      rightArm.shoulderPivot.rotation.x = THREE.MathUtils.lerp(rightArm.shoulderPivot.rotation.x, T.shR[0], damp);
+      rightArm.shoulderPivot.rotation.y = THREE.MathUtils.lerp(rightArm.shoulderPivot.rotation.y, T.shR[1], damp);
+      rightArm.shoulderPivot.rotation.z = THREE.MathUtils.lerp(rightArm.shoulderPivot.rotation.z, T.shR[2], damp);
+      rightArm.elbowPivot.rotation.x = THREE.MathUtils.lerp(rightArm.elbowPivot.rotation.x, T.elR, damp);
+      rightArm.wristPivot.rotation.set(T.wrR[0], T.wrR[1], T.wrR[2]);
+      rightArm.pauldronPivot.rotation.z = rightArm.shoulderPivot.rotation.z * 0.45;
+      applyFingerCurl(rightArm.fingerList, T.curlR);
+
+      capePivot.rotation.x = THREE.MathUtils.lerp(capePivot.rotation.x, T.capeX, damp);
+      capePivot.rotation.y = 0;
+      capePivot.rotation.z = 0;
+
+      Mecha.root.position.y = 0;
+      Mecha.root.updateMatrixWorld(true);
+      let minFootBottom = Infinity;
+      Mecha.ankles.forEach(ankle => {
+        ankle.getWorldPosition(_footWorldPos);
+        const bottomY = _footWorldPos.y - DIM.footH;
+        if (bottomY < minFootBottom) minFootBottom = bottomY;
+      });
+      if (isFinite(minFootBottom)) {
+        Mecha.root.position.y = -minFootBottom;
+        Mecha.root.updateMatrixWorld(true);
+      }
+
+      if (state.phase !== 'ASSEMBLING') {
+        if (T.halberdMode === 'planted') {
+          halberd.position.lerp(new THREE.Vector3(-2.15, 4.78, 0.35), damp);
+          halberd.rotation.x = THREE.MathUtils.lerp(halberd.rotation.x, 0.04, damp);
+          halberd.rotation.y = THREE.MathUtils.lerp(halberd.rotation.y, 0.15, damp);
+          halberd.rotation.z = THREE.MathUtils.lerp(halberd.rotation.z, -0.05, damp);
+        } else {
+          rightArm.wristPivot.getWorldPosition(_handWorldPos);
+          rightArm.wristPivot.getWorldQuaternion(_handWorldQuat);
+          if (state.pose === 'idle') {
+            halberd.position.lerp(new THREE.Vector3(-1.88, 4.78, 0.92), damp);
+            halberd.rotation.x = THREE.MathUtils.lerp(halberd.rotation.x, 0.05, damp);
+            halberd.rotation.y = THREE.MathUtils.lerp(halberd.rotation.y, -0.18, damp);
+            halberd.rotation.z = THREE.MathUtils.lerp(halberd.rotation.z, 0.06, damp);
+          } else {
+            halberd.position.copy(_handWorldPos).add(new THREE.Vector3(0, -0.18, 0));
+            halberd.quaternion.copy(_handWorldQuat);
+            halberd.rotateX(Math.PI * 0.46);
+          }
+        }
+      }
+
+      // 细节微动：八卦核心涡轮、美髯、雉尾翎、刀穗
+      ring1.rotation.z = elapsed * 1.4;
+      ring2.rotation.z = -elapsed * 2.2;
+      const pulse = 2.0 + Math.sin(elapsed * 3.2) * 0.45;
+      MAT.coreGlow.emissiveIntensity = pulse;
+      coreLight.intensity = 2.6 + Math.sin(elapsed * 3.2) * 0.7;
+
+      // 美髯：每束上/下两段相位滞后，形成自然弧线垂摆（与 React 主工程一致）
+      Mecha.beardStrands.forEach((b, i) => {
+        const fanOffset = (i - 2) * 0.055;
+        const phase = Math.sin(elapsed * 2.1 + i * 0.7) * 0.02;
+        const tipWave = Math.sin(elapsed * 1.9 + i * 0.55 - 0.7);
+        b.upper.rotation.set(
+          Math.min(-0.02, phase),
+          0,
+          fanOffset + Math.sin(elapsed * 1.9 + i * 0.55) * 0.03
+        );
+        b.lower.rotation.set(
+          phase * 1.2 + tipWave * 0.06,
+          0,
+          tipWave * 0.08
+        );
+      });
+
+      // 冲天雉尾翎：上段与梢段相位滞后，摆动带出优雅弧度（与 React 主工程一致）
+      Mecha.plumes.forEach((p, idx) => {
+        const sidePhase = idx * 0.7;
+        const windBase = Math.sin(elapsed * 1.45 + sidePhase);
+        const windTip = Math.sin(elapsed * 1.45 + sidePhase - 0.85);
+        p.upper.rotation.set(
+          -0.05 + windBase * 0.035,
+          0,
+          Math.sin(elapsed * 1.05 + sidePhase) * 0.03
+        );
+        p.lower.rotation.set(
+          windTip * 0.075,
+          0,
+          Math.sin(elapsed * 1.05 + sidePhase - 0.6) * 0.06
+        );
+      });
+
+      Mecha.tasselLinks.forEach((seg, idx) => {
+        seg.rotation.z = Math.sin(elapsed * 3.6 - idx * 0.6) * 0.08;
+        seg.rotation.x = Math.cos(elapsed * 2.8 - idx * 0.5) * 0.06;
+      });
+    }
+
+    // =========================================================================
+    // 9. 主渲染循环与 FPS 遥测
+    // =========================================================================
+    const clock = new THREE.Clock();
+    const fpsEl = document.getElementById('fps-display');
+    let frameCount = 0;
+    let fpsAccum = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      frameCount++;
+      fpsAccum += dt;
+      if (fpsAccum >= 0.5) {
+        fpsEl.textContent = `${Math.round(frameCount / fpsAccum)} FPS`;
+        frameCount = 0;
+        fpsAccum = 0;
+      }
+
+      if (state.phase === 'ASSEMBLING') {
+        state.assemblyTime += dt;
+        const p = Math.min(1, state.assemblyTime / state.assemblyDuration);
+        const k = easeOutCubic(p);
+        Mecha.assemblyParts.forEach(item => {
+          item.obj.position.lerpVectors(item.startPos, item.targetPos, k);
+        });
+        if (p >= 1) {
+          state.phase = 'ALIGNING';
+          state.alignTime = 0;
+        }
+      } else if (state.phase === 'ALIGNING') {
+        state.alignTime += dt;
+        const p = Math.min(1, state.alignTime / state.alignDuration);
+        const k = easeOutCubic(p);
+        Mecha.root.rotation.set(0, 0, 0);
+        camera.position.lerp(new THREE.Vector3(0, 5.5, 20.8), k);
+        controls.target.lerp(new THREE.Vector3(0, 5.35, 0), k);
+        if (p >= 1) {
+          state.phase = 'READY';
+          controls.enabled = true;
+          hudOverlay.classList.add('visible');
+        }
+      }
+
+      updateKinematics(dt, elapsed);
+
+      if (state.camLerping && state.phase === 'READY') {
+        const cDamp = 1 - Math.exp(-7 * dt);
+        camera.position.lerp(state.camTargetPos, cDamp);
+        controls.target.lerp(state.camLookAt, cDamp);
+        if (camera.position.distanceTo(state.camTargetPos) < 0.02) {
+          state.camLerping = false;
+        }
+      }
+
+      if (state.shakeTimer > 0) {
+        state.shakeTimer -= dt;
+        const mag = (state.shakeTimer / 0.14) * 0.09;
+        camera.position.y += (Math.random() - 0.5) * mag;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>

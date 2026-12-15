@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local dev artifacts
+_shots/
+.workbuddy/
+_*.mjs

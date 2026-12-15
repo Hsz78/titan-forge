@@ -4,10 +4,12 @@ import { chamferRect, hexagonalArmor, loftGeometry } from './cadGeometry'
 import {
   BAGUA_CORE_Y,
   BAGUA_CORE_Z,
+  GUANYU_PLUME_MOUNTS,
   addShoulderHeraldicPlaque,
-  buildGuanYuWarHelm,
   buildMechanicalBaguaCore,
 } from './emblemGeometries'
+import { addDragonHeadShoulder } from './dragonReliefGeometry'
+import { buildGuanYuWarBeard, buildGuanYuWarHelm } from './headGeometry'
 import { MAT_SLOT, RigidPartBuilder, prepareHardSurfaceGeo } from './meshBuilder'
 
 // 10.00 单位总高《环太平洋》（危险流浪者 / 暴风赤红）× 武圣关圣帝君核心运动学常量
@@ -65,14 +67,18 @@ export const JGR_PIVOTS = {
   skirtLeft: [-1.28, 5.48, 0.02] as const,
   skirtRight: [1.28, 5.48, 0.02] as const,
   skirtRear: [0, 5.46, -0.86] as const,
-  // 标志性「五绺机械长髯」5 处前移下颌挂点（100% 悬于领甲与胸甲前方，绝不穿胸且不遮挡八卦核心！）
+  // 七绺聚拢机械长髯：三排错层挂点（中排前探、两翼后收），中央最长、两翼递减，根部深嵌下颌束髯托
   beardMounts: [
-    [-0.19, 9.13, 0.87],
-    [-0.095, 9.12, 0.9],
-    [0.0, 9.11, 0.92],
-    [0.095, 9.12, 0.9],
-    [0.19, 9.13, 0.87],
+    [-0.24, 9.112, 0.782],
+    [-0.16, 9.106, 0.815],
+    [-0.08, 9.1, 0.844],
+    [0.0, 9.096, 0.866],
+    [0.08, 9.1, 0.844],
+    [0.16, 9.106, 0.815],
+    [0.24, 9.112, 0.782],
   ] as readonly (readonly [number, number, number])[],
+  // 左右两根冲天雉尾翎挂点（盔后上方，可做双段柔性弧线摆动）
+  plumeMounts: GUANYU_PLUME_MOUNTS,
   // 背后 5 片三段及踝重装「机械披风 / 战袍」拱形肩背铰链挂点（错层叠合、上窄下宽优雅梯形！）
   capeMounts: [
     [-1.24, 8.6, -1.34],
@@ -167,11 +173,315 @@ function makeSlashRibbonGeometry(
   return geo
 }
 
+// ============================================================================
+// 第二阶段：青龙偃月刀 —— 修长回峰月牙刀身（Shape + bezierCurveTo + 开刃楔形收薄）
+//
+// 生成坐标约定：X = 刀背→刀刃的宽度，Y = 刀根→刀尖的长度，Z = 刀身厚度。
+// 挤出后严格遍历 position 顶点，按 X 归一化位置线性压薄 Z，再 rotateY(-90°)，
+// 使宽度映射到武器局部 +Z（锋刃朝前）、长度保持 +Y、厚度映射到 ±X。
+// 刀身整体长宽比：高度 3.95 / 有效宽度 0.92 ≈ 4.29 : 1（含刀背倒刺仍 ≥ 4.2:1）。
+// ============================================================================
+const GUANDAO_BLADE_DEPTH = 0.17
+const GUANDAO_BLADE_TAPER_MIN_X = -0.21
+const GUANDAO_BLADE_TAPER_MAX_X = 0.72
+const GUANDAO_BLADE_ROOT_X = 0.24
+const GUANDAO_BLADE_ROOT_Y = 0.02
+const GUANDAO_BLADE_TIP_X = 0.0
+const GUANDAO_BLADE_TIP_Y = 3.95
+const GUANDAO_BLADE_MOUNT_Y = 5.7
+const GUANDAO_BLADE_YAW = 0.34
+
+interface GuandaoEdgeControls {
+  root: [number, number]
+  c1: [number, number]
+  c2: [number, number]
+  max: [number, number]
+  c3: [number, number]
+  c4: [number, number]
+  tip: [number, number]
+}
+
+/**
+ * 刃口贝塞尔控制点：inset 为向刀背方向的内收量（0 = 完整锋线）。
+ * 根端与尖端的主控制点内收量趋近于 0，保证开刃带两端自然收尖。
+ */
+function guandaoEdgeControls(inset: number): GuandaoEdgeControls {
+  return {
+    root: [
+      GUANDAO_BLADE_ROOT_X - inset * 0.08,
+      GUANDAO_BLADE_ROOT_Y + inset * 0.02,
+    ],
+    c1: [0.4 - inset * 0.1, 0.65],
+    c2: [0.68 - inset, 1.7],
+    max: [0.72 - inset, 2.7],
+    c3: [0.72 - inset * 0.65, 3.3],
+    c4: [0.34 - inset * 0.18, 3.78],
+    tip: [
+      GUANDAO_BLADE_TIP_X + inset * 0.1,
+      GUANDAO_BLADE_TIP_Y - inset * 0.01,
+    ],
+  }
+}
+
+/** 从刀根沿外凸刃线一路画到回峰刀尖。 */
+function traceGuandaoEdgeForward(s: THREE.Shape, inset: number) {
+  const e = guandaoEdgeControls(inset)
+  s.moveTo(e.root[0], e.root[1])
+  s.bezierCurveTo(e.c1[0], e.c1[1], e.c2[0], e.c2[1], e.max[0], e.max[1])
+  s.bezierCurveTo(e.c3[0], e.c3[1], e.c4[0], e.c4[1], e.tip[0], e.tip[1])
+}
+
+/** 从刀尖沿内收刃线反向回到刀根（用于闭合开刃带）。 */
+function traceGuandaoEdgeReverse(s: THREE.Shape, inset: number) {
+  const e = guandaoEdgeControls(inset)
+  s.bezierCurveTo(e.c4[0], e.c4[1], e.c3[0], e.c3[1], e.max[0], e.max[1])
+  s.bezierCurveTo(e.c2[0], e.c2[1], e.c1[0], e.c1[1], e.root[0], e.root[1])
+}
+
+/**
+ * 刀背轮廓：尖端向下 → 中上段反勾挂耳倒刺（龙脊缺口）→ 中下段内凹 → 刀根。
+ * 倒刺外挑到 X=-0.20；有效刀身宽度仍控制在 4.2:1 以上。
+ */
+function traceGuandaoBackSpine(s: THREE.Shape) {
+  s.bezierCurveTo(-0.02, 3.68, -0.05, 3.4, -0.08, 3.2)
+  s.lineTo(-0.2, 3.06)
+  s.lineTo(-0.15, 2.93)
+  s.lineTo(-0.06, 2.92)
+  s.bezierCurveTo(-0.15, 2.55, -0.16, 2.1, -0.15, 1.7)
+  s.bezierCurveTo(-0.13, 1.1, -0.06, 0.5, 0.0, 0.12)
+}
+
+/** 深墨绿刀身主体轮廓：刃线整体内收 edgeInset，留出冷银开刃带。 */
+function buildGuandaoBladeBodyShape(edgeInset: number): THREE.Shape {
+  const s = new THREE.Shape()
+  traceGuandaoEdgeForward(s, edgeInset)
+  traceGuandaoBackSpine(s)
+  const e = guandaoEdgeControls(edgeInset)
+  s.quadraticCurveTo(0.12, 0.02, e.root[0], e.root[1])
+  s.closePath()
+  return s
+}
+
+/** 冷银开刃带：完整锋线与内收刃线围成的超薄月牙带，绝不外挂等宽金边。 */
+function buildGuandaoEdgeBandShape(edgeInset: number): THREE.Shape {
+  const s = new THREE.Shape()
+  const outer = guandaoEdgeControls(0)
+  const inner = guandaoEdgeControls(edgeInset)
+  s.moveTo(outer.root[0], outer.root[1])
+  s.bezierCurveTo(
+    outer.c1[0],
+    outer.c1[1],
+    outer.c2[0],
+    outer.c2[1],
+    outer.max[0],
+    outer.max[1],
+  )
+  s.bezierCurveTo(
+    outer.c3[0],
+    outer.c3[1],
+    outer.c4[0],
+    outer.c4[1],
+    outer.tip[0],
+    outer.tip[1],
+  )
+  s.lineTo(inner.tip[0], inner.tip[1])
+  traceGuandaoEdgeReverse(s, edgeInset)
+  s.closePath()
+  return s
+}
+
+/** 刀背内侧血槽（Fuller）：一条贴合刀背弧度的窄长凹槽。 */
+function buildGuandaoFullerShape(): THREE.Shape {
+  const s = new THREE.Shape()
+  s.moveTo(-0.02, 0.55)
+  s.bezierCurveTo(-0.1, 1.15, -0.13, 2.05, -0.06, 3.15)
+  s.lineTo(0.0, 3.15)
+  s.bezierCurveTo(-0.06, 2.05, -0.04, 1.15, 0.04, 0.55)
+  s.closePath()
+  return s
+}
+
+function extrudeGuandaoShape(
+  shape: THREE.Shape,
+  depth: number,
+  bevel = 0.004,
+): THREE.ExtrudeGeometry {
+  return new THREE.ExtrudeGeometry(shape, {
+    steps: 1,
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.006,
+    bevelSize: bevel,
+    bevelSegments: 1,
+    curveSegments: 28,
+  })
+}
+
+/**
+ * 核心开刃逻辑：按 X 轴（刀背 → 刀刃）归一化位置，线性的把 Z 轴厚度从
+ * 刀背满厚压薄到刀锋 0.02 倍（0.17 × 0.02 ≈ 0.0034，落在 0.002~0.004）。
+ */
+function taperGuandaoBladeThickness(
+  geo: THREE.BufferGeometry,
+  depth: number,
+): THREE.BufferGeometry {
+  geo.translate(0, 0, -depth / 2)
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute
+  const span = GUANDAO_BLADE_TAPER_MAX_X - GUANDAO_BLADE_TAPER_MIN_X
+  const invSpan = 1 / span
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const t = Math.max(
+      0,
+      Math.min(1, (x - GUANDAO_BLADE_TAPER_MIN_X) * invSpan),
+    )
+    const thicknessScale = THREE.MathUtils.lerp(1, 0.02, t)
+    pos.setZ(i, pos.getZ(i) * thicknessScale)
+  }
+  pos.needsUpdate = true
+  geo.computeVertexNormals()
+  geo.rotateY(-Math.PI / 2)
+  return geo
+}
+
+function createGuandaoBladeParts(): {
+  body: THREE.BufferGeometry
+  edge: THREE.BufferGeometry
+  fuller: THREE.BufferGeometry
+  halo: THREE.BufferGeometry
+} {
+  const body = taperGuandaoBladeThickness(
+    extrudeGuandaoShape(buildGuandaoBladeBodyShape(0.045), GUANDAO_BLADE_DEPTH),
+    GUANDAO_BLADE_DEPTH,
+  )
+  const edge = taperGuandaoBladeThickness(
+    extrudeGuandaoShape(buildGuandaoEdgeBandShape(0.045), GUANDAO_BLADE_DEPTH),
+    GUANDAO_BLADE_DEPTH,
+  )
+  const fuller = taperGuandaoBladeThickness(
+    extrudeGuandaoShape(buildGuandaoFullerShape(), 0.205, 0.003),
+    0.205,
+  )
+
+  const halo = new THREE.ExtrudeGeometry(buildGuandaoEdgeBandShape(0.075), {
+    steps: 1,
+    depth: 0.012,
+    bevelEnabled: false,
+    curveSegments: 32,
+  })
+  halo.translate(0, 0, -0.006)
+  halo.rotateY(-Math.PI / 2)
+  halo.translate(0, GUANDAO_BLADE_MOUNT_Y, 0)
+  halo.rotateY(GUANDAO_BLADE_YAW)
+
+  return { body, edge, fuller, halo }
+}
+
+/** 侧视轮廓挤出（龙首上颚 / 下颌）：形状 (Z,Y)，厚度沿 ±X 居中。 */
+function makeGuandaoSideProfile(
+  points: [number, number][],
+  thickness: number,
+  bevel: number,
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape()
+  shape.moveTo(points[0][0], points[0][1])
+  for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1])
+  shape.closePath()
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    steps: 1,
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 1,
+    curveSegments: 16,
+  })
+  geo.rotateY(-Math.PI / 2)
+  geo.translate(thickness / 2, 0, 0)
+  geo.computeVertexNormals()
+  return geo
+}
+
+/** 多节渐细后掠龙角（武器吞口专用）。 */
+function addGuandaoHorn(
+  b: RigidPartBuilder,
+  root: THREE.Vector3,
+  dirs: THREE.Vector3[],
+  lens: number[],
+  radii: [number, number][],
+) {
+  const up = new THREE.Vector3(0, 1, 0)
+  let cursor = root.clone()
+  for (let i = 0; i < dirs.length; i++) {
+    const dir = dirs[i].clone().normalize()
+    const len = lens[i]
+    const [r0, r1] = radii[i]
+    const embed = len * (i === 0 ? 0.25 : 0.05)
+    const start = cursor.clone().addScaledVector(dir, -embed)
+    const center = start.clone().addScaledVector(dir, len * 0.5)
+    const quat = new THREE.Quaternion().setFromUnitVectors(up, dir)
+    const mtx = new THREE.Matrix4().compose(
+      center,
+      quat,
+      new THREE.Vector3(1, 1, 1),
+    )
+    const horn = new THREE.CylinderGeometry(r1, r0, len, 6)
+    horn.applyMatrix4(mtx)
+    b.add(MAT_SLOT.ANTIQUE_BRONZE, horn)
+    horn.dispose()
+
+    const collar = new THREE.CylinderGeometry(
+      r0 * 1.14,
+      r0 * 1.22,
+      len * 0.14,
+      8,
+    )
+    const collarCenter = start.clone().addScaledVector(dir, len * 0.07)
+    collar.applyMatrix4(
+      new THREE.Matrix4().compose(
+        collarCenter,
+        quat,
+        new THREE.Vector3(1, 1, 1),
+      ),
+    )
+    b.add(MAT_SLOT.OILED_GUNMETAL, collar)
+    collar.dispose()
+    cursor = start.clone().addScaledVector(dir, len)
+  }
+}
+
+/** 四棱锥龙牙：上颚 pointDown=true 向下咬合，下颌 false 向上咬合。 */
+function addGuandaoFang(
+  b: RigidPartBuilder,
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  height: number,
+  pointDown: boolean,
+  lean = 0.1,
+) {
+  const fang = new THREE.ConeGeometry(radius, height, 4)
+  fang.rotateY(Math.PI / 4)
+  if (pointDown) fang.rotateX(Math.PI)
+  fang.rotateZ((pointDown ? -1 : 1) * lean * Math.sign(x))
+  fang.translate(x, y, z)
+  b.add(MAT_SLOT.COLD_STEEL, fang, { aoMultiplier: 0.86 })
+  fang.dispose()
+}
+
 export interface CompiledJgr001Assemblies {
   staticParts: Record<JgrPartId, THREE.BufferGeometry>
-  /** 标志性「五绺机械长髯」2 节前弧垂落铰接骨节（100% 位于胸甲前方绝不穿模！） */
+  /** 标志性「七绺机械长髯」2 节前弧垂落铰接骨节（100% 位于胸甲前方绝不穿模！） */
   beardUpperGeo: THREE.BufferGeometry
   beardLowerGeo: THREE.BufferGeometry
+  beardLowerOffset: readonly [number, number, number]
+  /** 最外侧主髯中下段极细暗金锁环 */
+  beardRingGeo: THREE.BufferGeometry
+  /** 左右冲天雉尾翎（上段 + 梢段，局部坐标，供双段柔性摆动） */
+  plumeUpperGeo: THREE.BufferGeometry
+  plumeLowerGeo: THREE.BufferGeometry
+  plumeLowerOffset: readonly [number, number, number]
   /** 胸口「精密硬表面机械八卦核能涡轮炉」动态组件 */
   turbineBlades: THREE.BufferGeometry
   baguaOuterRing: THREE.BufferGeometry
@@ -401,57 +711,8 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     ),
   )
 
-  // 巨型冷钢弯月刀身 + 炽橙等离子热能刃口 + 雕棱青龙吞口护手
-  const guandaoColdBody = track(
-    makeAnchoredBevelPlate(
-      [
-        [-0.22, 0.0],
-        [-0.22, 1.18],
-        [-0.38, 1.88],
-        [-0.74, 2.24],
-        [-0.36, 2.48],
-        [-0.2, 3.26],
-        [0.24, 3.8],
-        [0.94, 3.02],
-        [0.9, 1.7],
-        [0.58, 0.58],
-        [0.36, 0.0],
-      ],
-      0.15,
-      0.03,
-    ),
-  )
-  const guandaoPlasmaEdge = track(
-    makeAnchoredBevelPlate(
-      [
-        [0.48, 0.46],
-        [0.82, 1.66],
-        [0.86, 2.98],
-        [0.22, 3.74],
-        [0.14, 4.0],
-        [0.56, 3.88],
-        [1.22, 3.12],
-        [1.2, 1.72],
-        [0.78, 0.44],
-      ],
-      0.052,
-      0.01,
-    ),
-  )
-  const dragonHeadGuard = track(
-    makeBevelPlate(
-      [
-        [-0.5, -0.38],
-        [0.68, -0.28],
-        [0.86, 0.22],
-        [0.42, 0.58],
-        [-0.18, 0.56],
-        [-0.5, 0.44],
-      ],
-      0.46,
-      0.038,
-    ),
-  )
+  // 青龙偃月刀身、开刃带、血槽、龙吞口全部在武器生成段按局部坐标即时构建，
+  // 不再预生成旧版「胖月牙 + 暖金粗边 + 大棕方块」母模。
 
   // 流线重工下肢母模（收窄膝踝转折 + 多折面护股/攻城膝盾/战舰首护胫）
   const thighHull = track(
@@ -592,50 +853,16 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
   staticParts.Head_Armor = headBundle.headArmor
   staticParts.Head_Visor = headBundle.headVisor
   staticParts.Head_Sensors = headBundle.headSensors
+  const plumeUpperGeo = headBundle.plumeUpperGeo
+  const plumeLowerGeo = headBundle.plumeLowerGeo
+  const plumeLowerOffset = headBundle.plumeLowerOffset
 
-  // 五绺机械长髯：精致流线收束双节铰链骨节（100% 位于胸甲前方 Z ≈ +1.24..+1.32，绝不穿胸且完美让出胸口机械八卦核心！）
-  let beardUpperGeo: THREE.BufferGeometry
-  {
-    const b = new RigidPartBuilder()
-    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.05, 0.05, 0.068, 8, {
-      pos: [0, -0.02, 0.01],
-    })
-    b.addBevelBox(MAT_SLOT.OILED_GUNMETAL, [0.084, 0.26, 0.068], 0.012, {
-      pos: [0, -0.13, 0.095],
-      rot: [-0.58, 0, 0],
-    })
-    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.046, 0.046, 0.06, 8, {
-      pos: [0, -0.24, 0.18],
-      rot: [-0.54, 0, 0],
-    })
-    b.addBevelBox(MAT_SLOT.OILED_GUNMETAL, [0.078, 0.26, 0.064], 0.011, {
-      pos: [0, -0.36, 0.265],
-      rot: [-0.46, 0, 0],
-    })
-    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.044, 0.044, 0.06, 8, {
-      pos: [0, -0.46, 0.34],
-      rot: [-0.22, 0, 0],
-    })
-    beardUpperGeo = b.build()
-  }
-
-  let beardLowerGeo: THREE.BufferGeometry
-  {
-    const b = new RigidPartBuilder()
-    b.addBevelBox(MAT_SLOT.OILED_GUNMETAL, [0.07, 0.2, 0.056], 0.01, {
-      pos: [0, -0.1, 0.022],
-      rot: [-0.14, 0, 0],
-    })
-    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.04, 0.036, 0.052, 8, {
-      pos: [0, -0.21, 0.042],
-    })
-    // 锐利锥形机械髯梢（精准止于胸口机械八卦炉上方，100% 露出「乾」卦三阳爻！）
-    b.addCylinder(MAT_SLOT.OILED_GUNMETAL, 0.036, 0.009, 0.22, 6, {
-      pos: [0, -0.33, 0.052],
-      rot: [-0.08, 0, 0],
-    })
-    beardLowerGeo = b.build()
-  }
+  // 五绺乌钢美髯：多层聚合流线髯束，前拱避开领口后顺胸甲垂落（取代斜插硬直圆管！）
+  const beardBundle = buildGuanYuWarBeard()
+  const beardUpperGeo = beardBundle.upperGeo
+  const beardLowerGeo = beardBundle.lowerGeo
+  const beardLowerOffset = beardBundle.lowerOffset
+  const beardRingGeo = beardBundle.ringGeo
 
   // =========================================================================
   // 2. TORSO（倒三角英雄重工胸甲 + 精密硬表面机械八卦核心 + 360° 全包裹叠层腹甲与玉带）
@@ -703,6 +930,13 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
         pos: [side * 1.06, 8.34, 0.99],
         rot: [0.12, side * -0.24, side * 0.1],
       })
+      // 胸甲鎏金龙鳞浮雕（JGR-001 新设定：青龙盘胸金纹覆甲）
+      for (let g = 0; g < 2; g++) {
+        b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.34, 0.14, 0.09], 0.012, {
+          pos: [side * 1.3, 8.06 - g * 0.3, 0.98],
+          rot: [0.12, side * -0.28, side * 0.12],
+        })
+      }
       // 锁骨双侧重工涡轮进气百叶舱
       b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.56, 0.28, 0.24], 0.018, {
         pos: [side * 1.28, 8.74, 0.52],
@@ -738,6 +972,15 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
           rot: [0.35, side * -0.28, 0],
         })
       }
+    }
+    // 青龙盘绕核心：环抱八卦炉外圈的鎏金龙鳞甲环（青龙衔珠之「青龙」盘绕意象）
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const rr = 1.16
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.2, 0.1, 0.06], 0.01, {
+        pos: [Math.cos(a) * rr, BAGUA_CORE_Y + Math.sin(a) * rr, BAGUA_CORE_Z + 0.04],
+        rot: [0, 0, a + Math.PI / 2],
+      })
     }
     // 上胸锁骨护桥（Z_max 严控退让于五绺长髯后方）
     b.addBevelBox(MAT_SLOT.ARMOR_SECONDARY, [1.26, 0.3, 0.3], 0.036, {
@@ -942,8 +1185,13 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
         pos: [side * 3.18, 7.94, 0],
         rot: [0, 0, side * -0.22],
       })
-      // 外侧重工金属立体浮雕铭牌——左肩「忠」、右肩「义」（锻造古青铜浮雕 × 重枣红盾芯，100% 端正不反字！）
-      addShoulderHeraldicPlaque(b, side, [side * 3.42, 8.66, 0])
+      // 左肩：机械青龙首装甲（JGR-001 新设定：真实三维龙首融入弧形巨肩）；
+      // 右肩：东方古代将军重甲 + 外侧锻造鎏金「义」字浮雕铭牌（100% 端正不反字！）
+      if (side === -1) {
+        addDragonHeadShoulder(b)
+      } else {
+        addShoulderHeraldicPlaque(b, side, [side * 3.42, 8.66, 0])
+      }
       staticParts[shId] = b.build()
     }
 
@@ -1116,9 +1364,10 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
       else handR = hb.build()
 
       // 左右外臂多折面六角重装护臂盾（告别方块护板！）
+      // 护臂盾紧贴小臂外表面（偏移由 0.60 收到 0.44），杜绝悬浮空气间隙
       const wpAnchor: [number, number, number] = [
-        faCenter[0] + side * 0.6 * COS_A,
-        faCenter[1] + 0.6 * SIN_A * 0.2,
+        faCenter[0] + side * 0.44 * COS_A,
+        faCenter[1] + 0.44 * SIN_A * 0.2,
         faCenter[2],
       ]
       const wb = new RigidPartBuilder()
@@ -1144,95 +1393,578 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
   // 局部坐标系沿 +Y：鐏尾 y = -3.60，主握把 y = 0.00，左辅手把位 y ≈ -2.05，龙头护手 y = +5.30，刀尖 y = +9.60！
   // =========================================================================
   let guanDao: THREE.BufferGeometry
+  let guanDaoBladeHaloGeo: THREE.BufferGeometry
   {
     const b = new RigidPartBuilder()
-    b.addCylinder(MAT_SLOT.OILED_GUNMETAL, 0.165, 0.165, 8.0, 8, {
+
+    // ---------- 1. 柄身：暗枪铁主杆 + 四条纵向锻棱（高光脊，避免一根光溜溜的黑棍） ----------
+    b.addCylinder(MAT_SLOT.OILED_GUNMETAL, 0.165, 0.165, 8.0, 14, {
       pos: [0, 1.05, 0],
     })
-    for (const gy of [-2.75, -1.45, -0.75, 0.75, 2.25, 3.65, 4.75]) {
-      b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.208, 0.208, 0.2, 8, {
+    for (const [ox, oz] of [
+      [0.128, 0],
+      [-0.128, 0],
+      [0, 0.128],
+      [0, -0.128],
+    ] as const) {
+      b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.05, 8.0, 0.05], 0.008, {
+        pos: [ox, 1.05, oz],
+        aoMultiplier: 0.82,
+      })
+    }
+
+    // ---------- 2. 古青铜束环（疏密交替，像真兵器上的铜箍） ----------
+    const collars: [number, number, number][] = [
+      [-3.34, 0.2, 0.16],
+      [-2.86, 0.19, 0.12],
+      [-2.56, 0.215, 0.1],
+      [-1.44, 0.215, 0.1],
+      [-1.12, 0.19, 0.12],
+      [-0.72, 0.19, 0.12],
+      [0.62, 0.19, 0.12],
+      [0.94, 0.215, 0.1],
+      [1.72, 0.2, 0.14],
+      [2.5, 0.2, 0.14],
+      [3.28, 0.2, 0.14],
+      [4.06, 0.2, 0.14],
+      [4.62, 0.21, 0.12],
+      [4.98, 0.225, 0.14],
+    ]
+    for (const [gy, r, h] of collars) {
+      b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, r, r, h, 12, { pos: [0, gy, 0] })
+      b.addCylinder(MAT_SLOT.DARK_CAVITY, r * 0.82, r * 0.82, h * 0.4, 10, {
+        pos: [0, gy + h * 0.5, 0],
+      })
+    }
+
+    // ---------- 3. 两处重枣红缠柄（前后手把位，逐圈缠绳） ----------
+    for (const gy of [-2.35, -2.05, -1.75, -0.46, -0.15, 0.15, 0.46]) {
+      b.addCylinder(MAT_SLOT.JUJUBE_RED, 0.192, 0.192, 0.13, 12, {
         pos: [0, gy, 0],
       })
-    }
-    // 前后双把位重枣红防滑缠柄环（直观对应真实春秋大刀前手导向 + 后手发力双握区！）
-    for (const ry of [-2.35, -2.05, -1.75, -0.46, -0.15, 0.15, 0.46]) {
-      b.addCylinder(MAT_SLOT.JUJUBE_RED, 0.19, 0.19, 0.13, 8, {
-        pos: [0, ry, 0],
+      b.addTorus(MAT_SLOT.JUJUBE_RED, 0.176, 0.022, 6, 12, {
+        pos: [0, gy + 0.075, 0],
+        rot: [Math.PI / 2, 0, 0],
       })
     }
-    // 尾端锻造古青铜破甲鐏（精准终止于 y = -3.60！）
-    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.198, 0.036, 0.66, 8, {
+
+    // ---------- 4. 尾端破甲鐏（铜质锥 + 莲花箍） ----------
+    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.198, 0.036, 0.66, 12, {
       pos: [0, -3.27, 0],
     })
-    // 龙头形古青铜吞口护手 + 双龙角 + 机械朱红战缨环
-    b.add(MAT_SLOT.ANTIQUE_BRONZE, dragonHeadGuard, {
-      pos: [0, 5.4, 0.08],
-      rot: [0, Math.PI / 2, 0],
-    })
-    for (const side of [-1, 1] as const) {
-      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.09, 0.62, 0.15], 0.016, {
-        pos: [side * 0.27, 5.48, -0.28],
-        rot: [-0.56, 0, side * 0.24],
-      })
-      b.addBevelBox(MAT_SLOT.VISOR_EMISSIVE, [0.06, 0.11, 0.15], 0.01, {
-        pos: [side * 0.26, 5.48, 0.13],
-      })
-    }
-    b.addBevelBox(MAT_SLOT.JUJUBE_RED, [0.5, 0.26, 0.38], 0.022, {
-      pos: [0, 5.1, 0.02],
-    })
-    // 机械战缨饰环（龙头下方三片紧凑垂落重枣红战缨甲，增加古兵器灵气！）
-    for (const ang of [-0.45, 0, 0.45]) {
-      b.addBevelBox(MAT_SLOT.JUJUBE_RED, [0.08, 0.56, 0.14], 0.014, {
-        pos: [Math.sin(ang) * 0.26, 4.72, -0.28 - Math.cos(ang) * 0.08],
-        rot: [0.24, 0, -ang * 0.3],
-      })
-    }
-    // 宽大厚重冷钢弯月刀身 + 强化夹板 + 散热槽 + 回龙倒钩 + 炽橙热能刃口
-    b.add(MAT_SLOT.COLD_STEEL, guandaoColdBody, {
-      pos: [0, 5.7, 0],
-      rot: [0, -Math.PI / 2, 0],
-    })
-    b.addBevelBox(MAT_SLOT.ARMOR_MAIN, [0.24, 2.42, 0.36], 0.024, {
-      pos: [0, 6.98, 0.04],
-    })
-    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.27, 2.22, 0.16], 0.018, {
-      pos: [0, 6.98, -0.06],
+    b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.24, 0.24, 0.1, 12, {
+      pos: [0, -2.94, 0],
     })
     for (let i = 0; i < 6; i++) {
-      b.addBox(MAT_SLOT.DARK_CAVITY, [0.28, 0.24, 0.14], {
-        pos: [0, 6.14 + i * 0.38, -0.19],
+      const a = (i / 6) * Math.PI * 2
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.07, 0.16, 0.05], 0.008, {
+        pos: [Math.cos(a) * 0.2, -3.02, Math.sin(a) * 0.2],
+        rot: [0, -a, 0.35],
       })
     }
-    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.15, 0.4, 0.48], 0.02, {
-      pos: [0, 7.86, -0.56],
-      rot: [0.58, 0, 0],
-    })
-    b.add(MAT_SLOT.BLADE_EMISSIVE, guandaoPlasmaEdge, {
-      pos: [0, 5.7, 0],
-      rot: [0, -Math.PI / 2, 0],
-    })
-    guanDao = b.build()
-  }
 
-  // 贴合弯月刃口弧度的专属异形热能光晕壳
-  const guanDaoBladeHaloGeo = makeAnchoredBevelPlate(
-    [
-      [0.46, 0.42],
-      [0.82, 1.66],
-      [0.88, 2.98],
-      [0.2, 3.78],
-      [0.1, 4.08],
-      [0.62, 3.94],
-      [1.34, 3.14],
-      [1.32, 1.68],
-      [0.84, 0.38],
-    ],
-    0.16,
-    0.02,
-  )
-  guanDaoBladeHaloGeo.rotateY(-Math.PI / 2)
-  guanDaoBladeHaloGeo.translate(0, 5.7, 0)
+    // ---------- 5. 吞口：多部件机械龙首（上颚 / 下颌 / 鳃甲 / 龙角 / 液压锁 / 环箍） ----------
+    const upperJaw = makeGuandaoSideProfile(
+      [
+        [-0.3, 0.0],
+        [-0.27, 0.16],
+        [-0.12, 0.26],
+        [0.08, 0.23],
+        [0.26, 0.16],
+        [0.38, 0.07],
+        [0.32, 0.02],
+        [0.14, 0.03],
+        [0.0, 0.01],
+        [-0.12, 0.02],
+      ],
+      0.42,
+      0.02,
+    )
+    b.add(MAT_SLOT.ANTIQUE_BRONZE, upperJaw, { pos: [0, 5.78, 0] })
+    upperJaw.dispose()
+
+    const lowerJaw = makeGuandaoSideProfile(
+      [
+        [-0.25, -0.02],
+        [-0.06, -0.04],
+        [0.18, -0.07],
+        [0.3, -0.13],
+        [0.18, -0.2],
+        [0.0, -0.22],
+        [-0.2, -0.16],
+      ],
+      0.36,
+      0.018,
+    )
+    b.add(MAT_SLOT.OILED_GUNMETAL, lowerJaw, { pos: [0, 5.56, 0] })
+    lowerJaw.dispose()
+    // 下颌暗金护唇 + 冷钢前缘（避免整颗龙首变成一整块金色）
+    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.26, 0.06, 0.2], 0.01, {
+      pos: [0, 5.545, 0.15],
+      rot: [-0.08, 0, 0],
+    })
+    b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.2, 0.035, 0.1], 0.006, {
+      pos: [0, 5.525, 0.27],
+      rot: [-0.08, 0, 0],
+      aoMultiplier: 0.84,
+    })
+
+    // 口腔暗腔：让刀根真正“插进龙喉”
+    b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.24, 0.24, 0.42], 0.012, {
+      pos: [0, 5.64, 0.08],
+      rot: [0.04, 0, 0],
+    })
+    b.addBevelBox(MAT_SLOT.DRAGON_MAW, [0.17, 0.17, 0.32], 0.008, {
+      pos: [0, 5.64, 0.18],
+      rot: [0.04, 0, 0],
+      aoMultiplier: 0.5,
+    })
+    b.addBevelBox(MAT_SLOT.DRAGON_MAW_GLOW, [0.12, 0.08, 0.18], 0.005, {
+      pos: [0, 5.645, 0.22],
+      rot: [0.04, 0, 0],
+    })
+    // 上下颚之间的暗色口腔顶/底，强化“吞口”深度
+    b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.22, 0.03, 0.2], 0.004, {
+      pos: [0, 5.78, 0.28],
+      rot: [0.1, 0, 0],
+      aoMultiplier: 0.5,
+    })
+    b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.2, 0.03, 0.18], 0.004, {
+      pos: [0, 5.565, 0.3],
+      rot: [-0.08, 0, 0],
+      aoMultiplier: 0.5,
+    })
+
+    // 颅骨 / 后颈：深枪铁重甲，避免整颗头都是棕色
+    b.addBevelBox(MAT_SLOT.OILED_GUNMETAL, [0.34, 0.3, 0.24], 0.024, {
+      pos: [0, 5.8, -0.34],
+      rot: [0.08, 0, 0],
+      aoMultiplier: 0.78,
+    })
+
+    // 上颚眉甲 / 鼻梁 / 鼻吻 / 龙鳃护耳
+    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.3, 0.07, 0.22], 0.012, {
+      pos: [0, 5.95, -0.02],
+      rot: [0.14, 0, 0],
+    })
+    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.22, 0.06, 0.18], 0.01, {
+      pos: [0, 5.99, 0.16],
+      rot: [0.24, 0, 0],
+    })
+    // 前伸鼻吻与冷钢鼻梁，正面不再是方形金砖
+    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.26, 0.1, 0.16], 0.014, {
+      pos: [0, 5.86, 0.34],
+      rot: [0.18, 0, 0],
+    })
+    b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.2, 0.035, 0.1], 0.006, {
+      pos: [0, 5.815, 0.4],
+      rot: [0.18, 0, 0],
+      aoMultiplier: 0.86,
+    })
+    for (const side of [-1, 1] as const) {
+      b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.05, 0.032, 0.06], 0.005, {
+        pos: [side * 0.072, 5.89, 0.425],
+        rot: [0.18, 0, side * 0.1],
+      })
+      // 眉骨下压
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.12, 0.06, 0.2], 0.01, {
+        pos: [side * 0.16, 5.93, 0.14],
+        rot: [0.12, 0, side * 0.22],
+      })
+      // 龙鳃主甲 / 副甲 / 暗槽
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.08, 0.26, 0.3], 0.016, {
+        pos: [side * 0.235, 5.75, -0.08],
+        rot: [0.16, 0, side * 0.24],
+      })
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.05, 0.17, 0.21], 0.01, {
+        pos: [side * 0.26, 5.82, -0.02],
+        rot: [0.1, 0, side * 0.32],
+      })
+      b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.028, 0.07, 0.17], 0.006, {
+        pos: [side * 0.283, 5.73, -0.06],
+        rot: [0.16, 0, side * 0.24],
+      })
+      // 龙眼：深凹眼窝 + 窄长暖金能源狭缝（前移到鳃甲之前，正/侧视均可见）
+      b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.05, 0.1, 0.22], 0.008, {
+        pos: [side * 0.235, 5.87, 0.16],
+        rot: [0.06, 0, side * 0.18],
+      })
+      b.addBevelBox(MAT_SLOT.DRAGON_EYE, [0.055, 0.062, 0.17], 0.006, {
+        pos: [side * 0.255, 5.875, 0.17],
+        rot: [0.06, 0, side * 0.18],
+      })
+      b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.06, 0.025, 0.14], 0.005, {
+        pos: [side * 0.24, 5.915, 0.19],
+        rot: [0.08, 0, side * 0.2],
+        aoMultiplier: 0.86,
+      })
+      // 后掠耳鳍
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.04, 0.18, 0.16], 0.008, {
+        pos: [side * 0.27, 5.84, -0.24],
+        rot: [0.1, 0, side * 0.45],
+      })
+      b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.02, 0.12, 0.12], 0.006, {
+        pos: [side * 0.285, 5.87, -0.27],
+        rot: [0.1, 0, side * 0.45],
+        aoMultiplier: 0.86,
+      })
+      // 冷钢上下颚咬合边
+      b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.06, 0.035, 0.34], 0.008, {
+        pos: [side * 0.18, 5.765, 0.03],
+        rot: [0.04, 0, 0],
+        aoMultiplier: 0.84,
+      })
+      b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.06, 0.03, 0.28], 0.008, {
+        pos: [side * 0.17, 5.56, 0.02],
+        rot: [-0.04, 0, 0],
+        aoMultiplier: 0.84,
+      })
+      // 颊侧鳞甲
+      for (let i = 0; i < 3; i++) {
+        b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.04, 0.08, 0.12], 0.006, {
+          pos: [side * 0.262, 5.88 + i * 0.05, -0.18 + i * 0.02],
+          rot: [0.15, 0, side * 0.3],
+          aoMultiplier: 0.9,
+        })
+      }
+      // 颌下短须刺
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.04, 0.14, 0.06], 0.006, {
+        pos: [side * 0.16, 5.36, 0.18],
+        rot: [0.5, 0, side * 0.2],
+      })
+    }
+    // 上颚与颅骨之间的暗缝，打破整块金甲的厚重感
+    b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.32, 0.02, 0.18], 0.004, {
+      pos: [0, 5.9, -0.18],
+      rot: [0.1, 0, 0],
+    })
+
+    // 颅顶鳞甲（三片错层，不遮刀根）
+    for (let i = 0; i < 3; i++) {
+      b.addBevelBox(
+        MAT_SLOT.ANTIQUE_BRONZE,
+        [0.28 - i * 0.05, 0.045, 0.13],
+        0.008,
+        {
+          pos: [0, 5.92 + i * 0.032, -0.34 + i * 0.1],
+          rot: [0.18 + i * 0.08, 0, 0],
+          aoMultiplier: 0.9,
+        },
+      )
+    }
+
+    // 多节渐细后掠龙角
+    for (const side of [-1, 1] as const) {
+      addGuandaoHorn(
+        b,
+        new THREE.Vector3(side * 0.17, 5.92, -0.36),
+        [
+          new THREE.Vector3(side * 0.42, 0.24, -0.88),
+          new THREE.Vector3(side * 0.52, -0.18, -0.84),
+        ],
+        [0.32, 0.24],
+        [
+          [0.055, 0.032],
+          [0.032, 0.011],
+        ],
+      )
+      // 颌侧短鬃刺
+      b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.045, 0.2, 0.07], 0.008, {
+        pos: [side * 0.245, 5.56, -0.2],
+        rot: [0.42, 0, side * 0.28],
+      })
+    }
+
+    // 四棱锥龙牙：上颚向下咬合、下颌向上咬合，牙根埋入约 30%
+    for (const side of [-1, 1] as const) {
+      for (let i = 0; i < 3; i++) {
+        addGuandaoFang(
+          b,
+          side * (0.125 - i * 0.012),
+          5.745 - 0.03,
+          0.03 + i * 0.105,
+          0.026,
+          0.11,
+          true,
+          0.14,
+        )
+        addGuandaoFang(
+          b,
+          side * (0.118 - i * 0.012),
+          5.555 + 0.03,
+          0.05 + i * 0.105,
+          0.024,
+          0.1,
+          false,
+          0.14,
+        )
+      }
+    }
+
+    // 前方獠牙：位于刀根之前，正面/侧面都能看到龙口咬合
+    for (const side of [-1, 1] as const) {
+      addGuandaoFang(
+        b,
+        side * 0.16,
+        5.755,
+        0.4,
+        0.032,
+        0.15,
+        true,
+        0.18,
+      )
+      addGuandaoFang(
+        b,
+        side * 0.15,
+        5.565,
+        0.37,
+        0.03,
+        0.13,
+        false,
+        0.18,
+      )
+      addGuandaoFang(
+        b,
+        side * 0.135,
+        5.755,
+        0.29,
+        0.026,
+        0.12,
+        true,
+        0.16,
+      )
+      addGuandaoFang(
+        b,
+        side * 0.125,
+        5.565,
+        0.27,
+        0.024,
+        0.105,
+        false,
+        0.16,
+      )
+    }
+    // 冷钢下颌前缘 + 小型鼻角 / 额脊
+    b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.18, 0.04, 0.12], 0.006, {
+      pos: [0, 5.53, 0.26],
+      rot: [-0.1, 0, 0],
+      aoMultiplier: 0.84,
+    })
+    addGuandaoHorn(
+      b,
+      new THREE.Vector3(0, 5.98, 0.31),
+      [new THREE.Vector3(0, 0.55, 0.83)],
+      [0.22],
+      [[0.045, 0.012]],
+    )
+    b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.16, 0.05, 0.14], 0.008, {
+      pos: [0, 6.01, 0.06],
+      rot: [0.2, 0, 0],
+    })
+    b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.06, 0.03, 0.1], 0.004, {
+      pos: [0, 6.035, 0.08],
+      rot: [0.2, 0, 0],
+      aoMultiplier: 0.86,
+    })
+
+    // 龙须：从鼻吻两侧后掠的暗金金属丝
+    for (const side of [-1, 1] as const) {
+      b.addHydraulicHose(
+        [
+          [side * 0.2, 5.86, 0.28],
+          [side * 0.3, 5.82, 0.05],
+          [side * 0.36, 5.72, -0.22],
+          [side * 0.3, 5.62, -0.4],
+        ],
+        0.012,
+        MAT_SLOT.ANTIQUE_BRONZE,
+      )
+      b.addHydraulicHose(
+        [
+          [side * 0.17, 5.8, 0.3],
+          [side * 0.27, 5.72, 0.1],
+          [side * 0.32, 5.6, -0.15],
+          [side * 0.26, 5.5, -0.32],
+        ],
+        0.009,
+        MAT_SLOT.ANTIQUE_BRONZE,
+      )
+    }
+
+    // 机械液压锁扣：双侧压紧刀根
+    for (const side of [-1, 1] as const) {
+      b.addCylinder(MAT_SLOT.OILED_GUNMETAL, 0.052, 0.052, 0.15, 10, {
+        pos: [side * 0.205, 5.68, 0.03],
+        rot: [0, 0, Math.PI / 2],
+      })
+      b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, 0.068, 0.068, 0.035, 10, {
+        pos: [side * 0.245, 5.68, 0.03],
+        rot: [0, 0, Math.PI / 2],
+      })
+      b.addHydraulicActuator(
+        [side * 0.24, 5.6, -0.22],
+        [side * 0.16, 5.68, 0.12],
+        0.022,
+        MAT_SLOT.OILED_GUNMETAL,
+      )
+    }
+
+    // 双层金属环箍 + 阶梯锁环（吞口与刀杆衔接处）
+    for (const [ry, rr, rr2] of [
+      [5.32, 0.275, 0.033],
+      [5.24, 0.29, 0.036],
+    ] as const) {
+      b.addTorus(MAT_SLOT.ANTIQUE_BRONZE, rr, rr2, 6, 18, {
+        pos: [0, ry, 0],
+        rot: [Math.PI / 2, 0, 0],
+      })
+      b.addCylinder(MAT_SLOT.COLD_STEEL, rr * 0.82, rr * 0.82, 0.035, 14, {
+        pos: [0, ry - 0.018, 0],
+      })
+    }
+    for (const [sy, sr, sh] of [
+      [5.18, 0.285, 0.045],
+      [5.12, 0.265, 0.04],
+      [5.06, 0.245, 0.035],
+    ] as const) {
+      b.addCylinder(MAT_SLOT.ANTIQUE_BRONZE, sr, sr, sh, 14, {
+        pos: [0, sy, 0],
+      })
+      b.addCylinder(MAT_SLOT.DARK_CAVITY, sr * 0.78, sr * 0.78, sh * 0.4, 10, {
+        pos: [0, sy + sh * 0.3, 0],
+      })
+    }
+
+    // 刀喉红缨：暗红金属丝束，垂坠后微微上扬
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 6 - 0.5) * 1.15
+      const sx = Math.sin(a)
+      const cz = Math.cos(a)
+      b.addHydraulicHose(
+        [
+          [sx * 0.1, 5.02, cz * 0.09],
+          [sx * 0.18, 4.78, cz * 0.16],
+          [sx * 0.27, 4.52, cz * 0.24],
+          [sx * 0.33, 4.6, cz * 0.3],
+        ],
+        0.018,
+        MAT_SLOT.JUJUBE_RED,
+      )
+      b.addSphere(MAT_SLOT.ANTIQUE_BRONZE, 0.022, 6, {
+        pos: [sx * 0.33, 4.6, cz * 0.3],
+        scale: [1, 1.35, 1],
+      })
+    }
+
+    // ---------- 6. 刀身：修长回峰月牙 + 冷银开刃带 + 反勾龙脊 + 血槽 ----------
+    const bladeParts = createGuandaoBladeParts()
+    b.add(MAT_SLOT.GUANDAO_BLADE, bladeParts.body, {
+      pos: [0, GUANDAO_BLADE_MOUNT_Y, 0],
+      aoMultiplier: 0.82,
+    })
+    bladeParts.body.dispose()
+    b.add(MAT_SLOT.GUANDAO_EDGE, bladeParts.edge, {
+      pos: [0, GUANDAO_BLADE_MOUNT_Y, 0],
+    })
+    bladeParts.edge.dispose()
+    b.add(MAT_SLOT.GUANDAO_EDGE, bladeParts.fuller, {
+      pos: [0, GUANDAO_BLADE_MOUNT_Y, 0],
+      aoMultiplier: 0.95,
+    })
+    bladeParts.fuller.dispose()
+    // 血槽中央拉丝暗线，强化“凹槽”读感
+    for (const sx of [-1, 1] as const) {
+      for (let i = 0; i < 5; i++) {
+        b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.012, 0.3, 0.024], 0.003, {
+          pos: [sx * 0.084, 6.45 + i * 0.47, -0.055 - i * 0.006],
+          rot: [-0.04 + i * 0.01, 0, 0],
+          aoMultiplier: 0.5,
+        })
+      }
+    }
+
+    // 刀背反勾挂耳倒刺：冷钢侧向钩刃 + 暗金铆钉，对应 Shape 缺口位置
+    const spineHook = makeGuandaoSideProfile(
+      [
+        [-0.04, 0.14],
+        [-0.14, 0.18],
+        [-0.26, 0.1],
+        [-0.3, -0.01],
+        [-0.2, -0.08],
+        [-0.08, -0.05],
+        [0.02, 0.02],
+      ],
+      0.2,
+      0.008,
+    )
+    b.add(MAT_SLOT.COLD_STEEL, spineHook, { pos: [0, 8.62, -0.12] })
+    spineHook.dispose()
+    b.addBevelBox(MAT_SLOT.DARK_CAVITY, [0.14, 0.035, 0.09], 0.004, {
+      pos: [0, 8.57, -0.16],
+      rot: [0.1, 0, 0],
+      aoMultiplier: 0.5,
+    })
+    for (const sx of [-1, 1] as const) {
+      b.addSphere(MAT_SLOT.ANTIQUE_BRONZE, 0.017, 6, {
+        pos: [sx * 0.105, 8.63, -0.12],
+      })
+    }
+
+    // 刀背中上段冷钢脊甲 + 暗金铆钉
+    for (const [sy, sz, sh, tilt] of [
+      [6.6, -0.13, 0.16, 0.12],
+      [7.25, -0.145, 0.18, 0.16],
+      [7.95, -0.15, 0.2, 0.2],
+      [8.7, -0.135, 0.26, 0.3],
+    ] as const) {
+      for (const sx of [-1, 1] as const) {
+        b.addBevelBox(MAT_SLOT.COLD_STEEL, [0.022, sh, 0.055], 0.007, {
+          pos: [sx * 0.078, sy, sz],
+          rot: [tilt, 0, 0],
+          aoMultiplier: 0.8,
+        })
+        b.addSphere(MAT_SLOT.ANTIQUE_BRONZE, 0.014, 6, {
+          pos: [sx * 0.094, sy + sh * 0.32, sz],
+        })
+      }
+    }
+
+    // 工业加强筋 + 铆钉（冷银横筋，打破暗绿刀面的整块感）
+    for (const [ry, rz, rw] of [
+      [6.62, 0.12, 0.3],
+      [7.42, 0.1, 0.26],
+      [8.12, 0.08, 0.2],
+    ] as const) {
+      for (const sx of [-1, 1] as const) {
+        b.addBevelBox(MAT_SLOT.GUANDAO_EDGE, [0.018, 0.04, rw], 0.006, {
+          pos: [sx * 0.068, ry, rz],
+          rot: [0, 0, 0],
+          aoMultiplier: 0.95,
+        })
+        for (const rz2 of [rz - rw * 0.5, rz + rw * 0.5]) {
+          b.addSphere(MAT_SLOT.ANTIQUE_BRONZE, 0.014, 6, {
+            pos: [sx * 0.076, ry, rz2],
+          })
+        }
+      }
+    }
+
+    // 血槽两侧铆钉（两面各 5 颗）
+    for (const sx of [-1, 1] as const) {
+      for (let i = 0; i < 5; i++) {
+        b.addSphere(MAT_SLOT.ANTIQUE_BRONZE, 0.013, 6, {
+          pos: [sx * 0.074, 6.35 + i * 0.52, -0.02],
+        })
+      }
+    }
+
+    guanDao = b.build()
+    // 整把刀绕柄轴再拧 34°：刀面斜对镜头
+    guanDao.rotateY(GUANDAO_BLADE_YAW)
+
+    // 贴合新刃线的冷银刀光壳（与刀身同锚点、同向旋转）
+    guanDaoBladeHaloGeo = bladeParts.halo
+  }
 
   const guanDaoSlashTrail = makeSlashRibbonGeometry(4.6, 9.9, Math.PI * 1.12, 28)
   const shockwaveRingGeo = new THREE.PlaneGeometry(11.0, 11.0)
@@ -1339,7 +2071,7 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
       rot: [0, 0, Math.PI / 2],
     })
 
-    // 外层战损玄青绿舰钢主甲（下摆段带威仪微燕尾斜切角！）
+    // 外层暗赤红厚重战袍布甲（JGR-001 新设定：深红色披风 + 暗金纹饰 + 墨玉绿内衬）
     const outerPts: [number, number][] =
       tier === 2
         ? [
@@ -1357,22 +2089,22 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
             [-botW * 0.5, -len],
           ]
     const outerPlate = makeAnchoredBevelPlate(outerPts, 0.072, 0.016)
-    b.add(MAT_SLOT.ARMOR_MAIN, outerPlate, { pos: [0, 0, -0.042] })
+    b.add(MAT_SLOT.JUJUBE_RED, outerPlate, { pos: [0, 0, -0.042] })
     outerPlate.dispose()
 
-    // 外表面中央立体加强脊（增强流动立体剪影，消除平板感！）
+    // 中央暗金鎏金纹饰脊（置于可见正面，深红战袍上的暗金传统纹饰流动立体剪影！）
     const midW = (topW + botW) * 0.5
     b.addBevelBox(
-      MAT_SLOT.ARMOR_SECONDARY,
+      MAT_SLOT.ANTIQUE_BRONZE,
       [midW * 0.34, len * 0.84, 0.038],
       0.01,
-      { pos: [0, -len * 0.5, -0.088] },
+      { pos: [0, -len * 0.5, 0.058] },
     )
     b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.065, len * 0.78, 0.028], 0.006, {
-      pos: [0, -len * 0.5, -0.108],
+      pos: [0, -len * 0.5, 0.078],
     })
 
-    // 内层暴风赤红重枣暗红衬甲（转身挥刀时大面积翻涌惊艳视觉！）
+    // 可见正面暗赤红战袍主面（JGR-001 新设定：红色披风主导视觉！）
     const innerPts: [number, number][] =
       tier === 2
         ? [
@@ -1392,6 +2124,11 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     const innerPlate = makeAnchoredBevelPlate(innerPts, 0.048, 0.012)
     b.add(MAT_SLOT.JUJUBE_RED, innerPlate, { pos: [0, 0, 0.022] })
     innerPlate.dispose()
+
+    // 墨玉绿内衬压边（翻飞时露出的绿色衬里细节）
+    b.addBevelBox(MAT_SLOT.ARMOR_MAIN, [topW * 0.9, 0.06, 0.03], 0.008, {
+      pos: [0, -len + 0.1, 0.05],
+    })
 
     // 节间锻造古青铜压条
     b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [topW * 0.94, 0.072, 0.11], 0.012, {
@@ -1419,9 +2156,9 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     return b.build()
   }
 
-  const capeSeg0Geo = buildCapeTier(0.68, 0.84, CAPE_SEG0_LEN, 0)
-  const capeSeg1Geo = buildCapeTier(0.84, 1.0, CAPE_SEG1_LEN, 1)
-  const capeSeg2Geo = buildCapeTier(1.0, 1.16, CAPE_SEG2_LEN, 2)
+  const capeSeg0Geo = buildCapeTier(1.18, 1.52, CAPE_SEG0_LEN, 0)
+  const capeSeg1Geo = buildCapeTier(1.52, 1.94, CAPE_SEG1_LEN, 1)
+  const capeSeg2Geo = buildCapeTier(1.94, 2.42, CAPE_SEG2_LEN, 2)
 
   // =========================================================================
   // 6. LEGS（多层折面护股 + 攻城膝盾 + 战舰首护胫 + OSIH 双跟腱减震 + 三趾攻城战靴）
@@ -1463,6 +2200,13 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
         pos: [tx, ty + 0.56, 0.78],
         rot: [-0.04, side * 0.08, legRotZ],
       })
+      // 大腿前甲鎏金龙鳞浮雕排（JGR-001 新设定：金纹覆甲，提升鎏金占比）
+      for (let g = 0; g < 3; g++) {
+        b.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.4, 0.16, 0.1], 0.014, {
+          pos: [tx, ty + 0.28 - g * 0.34, 0.8],
+          rot: [-0.04, side * 0.08, legRotZ],
+        })
+      }
       b.addHydraulicActuator(
         [hipP[0] - side * 0.26, hipP[1] - 0.14, 0.48],
         [kneeP[0] - side * 0.24, kneeP[1] + 0.36, 0.52],
@@ -1627,6 +2371,9 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     ...Object.values(staticParts),
     beardUpperGeo,
     beardLowerGeo,
+    beardRingGeo,
+    plumeUpperGeo,
+    plumeLowerGeo,
     turbineBlades,
     baguaOuterRing,
     taijiInnerDisc,
@@ -1656,6 +2403,11 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     staticParts,
     beardUpperGeo,
     beardLowerGeo,
+    beardLowerOffset,
+    beardRingGeo,
+    plumeUpperGeo,
+    plumeLowerGeo,
+    plumeLowerOffset,
     turbineBlades,
     baguaOuterRing,
     taijiInnerDisc,
@@ -1680,3 +2432,10 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
 }
 
 export { prepareHardSurfaceGeo }
+
+
+
+
+
+
+

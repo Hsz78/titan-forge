@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { hexagonalArmor, loftGeometry } from './cadGeometry'
 import { MAT_SLOT, RigidPartBuilder } from './meshBuilder'
 
 function makeBevelPolygon(
@@ -25,6 +24,60 @@ function makeBevelPolygon(
   if (centerZ) {
     geo.translate(0, 0, -depth / 2)
   }
+  return geo
+}
+
+/**
+ * 沿三维曲线生成平滑收尖的双面薄片几何体（用于「五绺美髯」与「冲天雉尾翎」）。
+ * 截面为带厚度的小菱形，两端收窄、中段饱满、末端收尖，呈现飘逸的金属翎羽/髯须质感。
+ */
+export function createRibbonGeometry(
+  points: [number, number, number][],
+  baseWidth: number,
+  thickness: number,
+  segments = 18,
+): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(
+    points.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+  )
+  const pts = curve.getPoints(segments)
+  const positions: number[] = []
+  const indices: number[] = []
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments
+    const p = pts[i]
+    const widthProfile =
+      Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.85) * (1 - t * 0.65) +
+      0.12 * (1 - t)
+    const w = baseWidth * widthProfile
+    const h = thickness * (1 - t * 0.7) + 0.004
+    positions.push(
+      p.x - w,
+      p.y,
+      p.z,
+      p.x + w,
+      p.y,
+      p.z,
+      p.x,
+      p.y,
+      p.z + h,
+      p.x,
+      p.y,
+      p.z - h,
+    )
+    if (i < segments) {
+      const a = i * 4
+      const b = (i + 1) * 4
+      indices.push(a, a + 2, b + 2, a, b + 2, b)
+      indices.push(a + 2, a + 1, b + 1, a + 2, b + 1, b + 2)
+      indices.push(a + 1, a + 3, b + 3, a + 1, b + 3, b + 1)
+      indices.push(a + 3, a, b, a + 3, b, b + 3)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
   return geo
 }
 
@@ -148,6 +201,33 @@ export function buildMechanicalBaguaCore(): MechanicalBaguaCoreBundle {
     aoMultiplier: 0.72,
   })
   backFlange.dispose()
+
+  // 青龙衔珠反应堆：八角分位 8 组径向散热鳍片（暗金支架外圈向胸甲延伸的散热阵列！）
+  for (let i = 0; i < 8; i++) {
+    const fa = (i * Math.PI) / 4 + Math.PI / 8
+    const fc = Math.cos(fa)
+    const fs = Math.sin(fa)
+    cb.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.18, 0.075, 0.05], 0.008, {
+      pos: [fc * 1.06, cy + fs * 1.06, cz - 0.05],
+      rot: [0, 0, fa - Math.PI / 2],
+    })
+    cb.addBevelBox(MAT_SLOT.OILED_GUNMETAL, [0.12, 0.05, 0.03], 0.006, {
+      pos: [fc * 1.16, cy + fs * 1.16, cz - 0.05],
+      rot: [0, 0, fa - Math.PI / 2],
+    })
+  }
+
+  // 反应堆 → 腹部 / 背部多组能源导管（沿胸甲内侧下行传导龙珠核能）
+  for (const side of [-1, 1] as const) {
+    cb.addCylinder(MAT_SLOT.COPPER_COIL, 0.042, 0.042, 0.62, 8, {
+      pos: [side * 0.92, cy - 0.34, cz - 0.12],
+      rot: [0, 0, side * -0.42],
+    })
+    cb.addCylinder(MAT_SLOT.COPPER_COIL, 0.036, 0.036, 0.58, 8, {
+      pos: [side * 1.04, cy + 0.28, cz - 0.14],
+      rot: [0, 0, side * 0.38],
+    })
+  }
 
   // 主体锻造古青铜阶梯八角「八卦护心镜」外框
   const outerBezel = makeOctagonFrame(0.95, 0.56, 0.14, 0.032)
@@ -711,495 +791,7 @@ export function addShoulderHeraldicPlaque(
   builtPlaque.dispose()
 }
 
-// ============================================================================
-// 重构关圣帝君重工战盔头雕：显著放大「炽金丹凤眼」+ 流线收束古代大将凤翅战盔
-// ============================================================================
 
-export const HEAD_CENTER_Y = 9.48
-export const HEAD_CENTER_Z = 0.28
+export { buildGuanYuWarHelm, HEAD_CENTER_Y, HEAD_CENTER_Z, GUANYU_PLUME_MOUNTS } from './headGeometry'
+export type { GuanYuHeadBundle } from './headGeometry'
 
-export interface GuanYuHeadBundle {
-  headArmor: THREE.BufferGeometry
-  headVisor: THREE.BufferGeometry
-  headSensors: THREE.BufferGeometry
-}
-
-export function buildGuanYuWarHelm(): GuanYuHeadBundle {
-  const HY = HEAD_CENTER_Y
-  const HZ = HEAD_CENTER_Z
-
-  // 1. Head_Armor：流线收束多折面战盔穹顶 + 高扬卧蚕眉护额 + 立体多折面重枣面甲 + 护颊重甲
-  const armorB = new RigidPartBuilder()
-
-  // 5 截面流线收束战盔主穹（告别笨重方钵感，呈现古代大将收束威仪轮廓！）
-  const helmDome = loftGeometry([
-    { y: -0.24, pts: hexagonalArmor(0.88, 0.98, 0.56, 0.68, 0, -0.05) },
-    { y: 0.04, pts: hexagonalArmor(1.06, 1.14, 0.56, 0.72, 0, -0.03) },
-    { y: 0.28, pts: hexagonalArmor(0.98, 1.1, 0.54, 0.74, 0, -0.05) },
-    { y: 0.48, pts: hexagonalArmor(0.74, 0.88, 0.52, 0.72, 0, -0.08) },
-    { y: 0.62, pts: hexagonalArmor(0.46, 0.62, 0.52, 0.68, 0, -0.1) },
-  ])
-  armorB.add(MAT_SLOT.ARMOR_MAIN, helmDome, { pos: [0, HY + 0.06, HZ] })
-  helmDome.dispose()
-
-  // 盔顶叠层护甲脊（增强侧剪影流畅层次）
-  const browCowl = makeBevelPolygon(
-    [
-      [-0.5, -0.06],
-      [0.0, -0.15],
-      [0.5, -0.06],
-      [0.56, 0.08],
-      [0.0, 0.14],
-      [-0.56, 0.08],
-    ],
-    0.26,
-    0.024,
-  )
-  armorB.add(MAT_SLOT.ARMOR_SECONDARY, browCowl, {
-    pos: [0, HY + 0.3, HZ + 0.46],
-    rot: [0.22, 0, 0],
-  })
-  browCowl.dispose()
-
-  // 古青铜 V 型威严压眉护额（抬高于丹凤眼上方，完全露出双目同时强化霸气！）
-  for (const side of [-1, 1] as const) {
-    const bronzeBrowTrim = makeBevelPolygon(
-      [
-        [0.0, -0.04],
-        [0.44, 0.06],
-        [0.48, 0.14],
-        [0.0, 0.05],
-      ],
-      0.14,
-      0.014,
-    )
-    armorB.add(MAT_SLOT.ANTIQUE_BRONZE, bronzeBrowTrim, {
-      pos: [0, HY + 0.265, HZ + 0.56],
-      rot: [0.16, side * 0.22, 0],
-      scale: [side, 1, 1],
-    })
-    bronzeBrowTrim.dispose()
-
-    // 凌厉上扬重钢「卧蚕眉」（与丹凤眼平行上挑，留出清晰眼眶高度！）
-    const browBlade = makeBevelPolygon(
-      [
-        [0.04, -0.015],
-        [0.4, 0.085],
-        [0.43, 0.14],
-        [0.06, 0.048],
-      ],
-      0.12,
-      0.012,
-    )
-    armorB.add(MAT_SLOT.OILED_GUNMETAL, browBlade, {
-      pos: [0, HY + 0.195, HZ + 0.585],
-      rot: [0.12, side * 0.24, 0],
-      scale: [side, 1, 1],
-    })
-    browBlade.dispose()
-  }
-  // 眉心重枣红将印护额徽
-  const foreheadCrest = makeBevelPolygon(
-    [
-      [0, -0.11],
-      [0.11, 0.02],
-      [0.07, 0.16],
-      [-0.07, 0.16],
-      [-0.11, 0.02],
-    ],
-    0.12,
-    0.018,
-  )
-  armorB.add(MAT_SLOT.JUJUBE_RED, foreheadCrest, {
-    pos: [0, HY + 0.34, HZ + 0.57],
-    rot: [-0.14, 0, 0],
-  })
-  foreheadCrest.dispose()
-
-  // 立体多折面「重枣暗红战将面甲」（告别平板块，左右颧骨折面 + 刚毅鼻梁棱 + 收束下颌！）
-  const faceCore = makeBevelPolygon(
-    [
-      [-0.22, -0.26],
-      [0.22, -0.26],
-      [0.34, -0.02],
-      [0.36, 0.1],
-      [0.0, 0.04],
-      [-0.36, 0.1],
-      [-0.34, -0.02],
-    ],
-    0.24,
-    0.026,
-  )
-  armorB.add(MAT_SLOT.JUJUBE_RED, faceCore, {
-    pos: [0, HY - 0.12, HZ + 0.48],
-    rot: [0.06, 0, 0],
-  })
-  faceCore.dispose()
-
-  // 立体鼻梁护棱（衔接眉心与面颊）
-  const noseBridge = makeBevelPolygon(
-    [
-      [-0.055, -0.15],
-      [0.055, -0.15],
-      [0.08, 0.14],
-      [-0.08, 0.14],
-    ],
-    0.14,
-    0.016,
-  )
-  armorB.add(MAT_SLOT.JUJUBE_RED, noseBridge, {
-    pos: [0, HY - 0.01, HZ + 0.59],
-    rot: [0.08, 0, 0],
-  })
-  noseBridge.dispose()
-
-  // 左右立体斜切颧骨面颊 + 重钢/古青铜收束护颊重甲（塑造凌厉冷峻英雄脸庞！）
-  for (const side of [-1, 1] as const) {
-    const cheekPlane = makeBevelPolygon(
-      [
-        [0.06, -0.24],
-        [0.28, -0.18],
-        [0.38, 0.04],
-        [0.08, 0.02],
-      ],
-      0.13,
-      0.016,
-    )
-    armorB.add(MAT_SLOT.JUJUBE_RED, cheekPlane, {
-      pos: [side * 0.06, HY - 0.12, HZ + 0.54],
-      rot: [0.04, side * 0.34, 0],
-      scale: [side, 1, 1],
-    })
-    cheekPlane.dispose()
-
-    // 流线前掠战盔护颊（玄青绿重钢 + 古青铜下沿刃边，包裹面部两侧显出精致比例！）
-    const cheekGuard = makeBevelPolygon(
-      [
-        [-0.26, -0.32],
-        [0.22, -0.24],
-        [0.2, 0.24],
-        [-0.3, 0.12],
-      ],
-      0.11,
-      0.02,
-    )
-    armorB.add(MAT_SLOT.ARMOR_MAIN, cheekGuard, {
-      pos: [side * 0.44, HY - 0.08, HZ + 0.24],
-      rot: [0.06, side * 0.88, side * -0.12],
-      scale: [side, 1, 1],
-    })
-    cheekGuard.dispose()
-
-    armorB.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.055, 0.36, 0.12], 0.01, {
-      pos: [side * 0.34, HY - 0.14, HZ + 0.46],
-      rot: [0.16, side * 0.38, side * -0.22],
-    })
-  }
-
-  // 流线 V 形收束固髯下颌护甲（与重枣面甲浑然一体，消除旧横向方条感，同时令五绺长髯 100% 悬于胸甲前方！）
-  const chinGuard = makeBevelPolygon(
-    [
-      [-0.22, -0.09],
-      [0.0, -0.14],
-      [0.22, -0.09],
-      [0.27, 0.04],
-      [-0.27, 0.04],
-    ],
-    0.16,
-    0.018,
-  )
-  armorB.add(MAT_SLOT.OILED_GUNMETAL, chinGuard, {
-    pos: [0, HY - 0.29, HZ + 0.54],
-    rot: [0.1, 0, 0],
-  })
-  chinGuard.dispose()
-  const chinBronzeTrim = makeBevelPolygon(
-    [
-      [-0.18, -0.04],
-      [0.0, -0.08],
-      [0.18, -0.04],
-      [0.22, 0.03],
-      [-0.22, 0.03],
-    ],
-    0.15,
-    0.014,
-  )
-  armorB.add(MAT_SLOT.ANTIQUE_BRONZE, chinBronzeTrim, {
-    pos: [0, HY - 0.34, HZ + 0.56],
-    rot: [0.1, 0, 0],
-  })
-  chinBronzeTrim.dispose()
-
-  // 分层战盔后顿项护颈垂甲（流线贴合后脑，去笨重方块感！）
-  const rearNeckFlap = makeBevelPolygon(
-    [
-      [-0.42, -0.34],
-      [0.42, -0.34],
-      [0.52, 0.16],
-      [-0.52, 0.16],
-    ],
-    0.12,
-    0.022,
-  )
-  armorB.add(MAT_SLOT.ARMOR_SECONDARY, rearNeckFlap, {
-    pos: [0, HY - 0.16, HZ - 0.54],
-    rot: [0.28, 0, 0],
-  })
-  rearNeckFlap.dispose()
-  armorB.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.84, 0.07, 0.12], 0.012, {
-    pos: [0, HY - 0.42, HZ - 0.62],
-    rot: [0.28, 0, 0],
-  })
-
-  const headArmor = armorB.build()
-
-  // 2. Head_Visor：显著放大（面积 > 2.3×）且锐利凌厉的双层「炽金丹凤眼」光学目镜！
-  const visorB = new RigidPartBuilder()
-  // 深暗装甲眼眶底槽（大面积深邃暗影框，令炽金双目在全身远景也一眼炯炯有神！）
-  const eyeSocket = makeBevelPolygon(
-    [
-      [-0.45, -0.05],
-      [0.0, -0.11],
-      [0.45, -0.05],
-      [0.49, 0.16],
-      [0.0, 0.07],
-      [-0.49, 0.16],
-    ],
-    0.16,
-    0.014,
-  )
-  visorB.add(MAT_SLOT.DARK_CAVITY, eyeSocket, {
-    pos: [0, HY + 0.075, HZ + 0.48],
-    aoMultiplier: 0.42,
-  })
-  eyeSocket.dispose()
-
-  // 放大版狭长上挑「炽金丹凤眼」主发光目镜 + 金属眼睑装甲框（每眼宽 0.40、高 0.125！）
-  const eyeOuterFrameGeo = makeBevelPolygon(
-    [
-      [-0.19, -0.068],
-      [-0.02, -0.088],
-      [0.14, -0.032],
-      [0.24, 0.105],
-      [0.07, 0.102],
-      [-0.1, 0.036],
-    ],
-    0.055,
-    0.008,
-  )
-  const eyeCoreLensGeo = makeBevelPolygon(
-    [
-      [-0.175, -0.052],
-      [-0.02, -0.07],
-      [0.13, -0.018],
-      [0.22, 0.092],
-      [0.07, 0.085],
-      [-0.085, 0.024],
-    ],
-    0.064,
-    0.009,
-  )
-  for (const side of [-1, 1] as const) {
-    // 暗枪灰金属眼眶包边（rotY = side * +0.27 使外眼角沿颧骨自然向后包覆！）
-    visorB.add(MAT_SLOT.OILED_GUNMETAL, eyeOuterFrameGeo, {
-      pos: [side * 0.228, HY + 0.076, HZ + 0.595],
-      rot: [0.02, side * 0.27, 0],
-      scale: [side, 1, 1],
-      aoMultiplier: 0.6,
-    })
-    // 高亮炽金丹凤目镜本体（突出于 Z = HZ + 0.624，全身/特写均锐利炯炯且绝不被眼槽遮挡！）
-    visorB.add(MAT_SLOT.VISOR_EMISSIVE, eyeCoreLensGeo, {
-      pos: [side * 0.232, HY + 0.078, HZ + 0.624],
-      rot: [0.02, side * 0.27, 0],
-      scale: [side, 1, 1],
-    })
-    // 古青铜下眼睑锐棱
-    visorB.addBevelBox(MAT_SLOT.ANTIQUE_BRONZE, [0.32, 0.026, 0.055], 0.005, {
-      pos: [side * 0.23, HY - 0.002, HZ + 0.605],
-      rot: [0.06, side * 0.27, side * 0.26],
-    })
-  }
-  eyeOuterFrameGeo.dispose()
-  eyeCoreLensGeo.dispose()
-
-  const headVisor = visorB.build()
-
-  // 3. Head_Sensors：雕棱冲天古青铜盔冠 + 三层流线后掠凤翅护耳 + 颈部双联镀铬液压与紫铜缆束
-  const senB = new RigidPartBuilder()
-
-  // 盔顶阶梯古青铜基座 + 流畅弧掠冲天冠（绝无高达 V 字天线！）
-  const crownBase = makeBevelPolygon(
-    [
-      [-0.18, 0.0],
-      [0.18, 0.0],
-      [0.13, 0.18],
-      [-0.13, 0.18],
-    ],
-    0.88,
-    0.022,
-  )
-  senB.add(MAT_SLOT.ANTIQUE_BRONZE, crownBase, {
-    pos: [0, HY + 0.64, HZ - 0.06],
-  })
-  crownBase.dispose()
-
-  // 流线后掠雕棱冲天主冠刃（Ry(-PI/2) 将局部 +X 映射至世界 +Z 前额，-X 优雅向后掠出！）
-  const crownCrestProfile = makeBevelPolygon(
-    [
-      [-0.44, 0.0],
-      [0.34, 0.0],
-      [0.24, 0.34],
-      [0.06, 0.62],
-      [-0.18, 0.74],
-      [-0.56, 0.52],
-      [-0.4, 0.22],
-    ],
-    0.11,
-    0.018,
-  )
-  senB.add(MAT_SLOT.ANTIQUE_BRONZE, crownCrestProfile, {
-    pos: [0, HY + 0.72, HZ - 0.04],
-    rot: [0, -Math.PI / 2, 0],
-  })
-  crownCrestProfile.dispose()
-
-  // 冲天冠中央重枣红缨脊（与重枣面、披风内衬形成色彩呼应）
-  const crownPlumeProfile = makeBevelPolygon(
-    [
-      [-0.36, 0.08],
-      [0.12, 0.12],
-      [-0.08, 0.56],
-      [-0.64, 0.42],
-      [-0.46, 0.18],
-    ],
-    0.15,
-    0.016,
-  )
-  senB.add(MAT_SLOT.JUJUBE_RED, crownPlumeProfile, {
-    pos: [0, HY + 0.82, HZ - 0.12],
-    rot: [0, -Math.PI / 2, 0],
-  })
-  crownPlumeProfile.dispose()
-
-  // 前额正中雕棱古铜冲天牌
-  const frontCrestPlaque = makeBevelPolygon(
-    [
-      [-0.11, 0.0],
-      [0.11, 0.0],
-      [0.15, 0.22],
-      [0.0, 0.42],
-      [-0.15, 0.22],
-    ],
-    0.12,
-    0.016,
-  )
-  senB.add(MAT_SLOT.ANTIQUE_BRONZE, frontCrestPlaque, {
-    pos: [0, HY + 0.46, HZ + 0.44],
-    rot: [-0.24, 0, 0],
-  })
-  frontCrestPlaque.dispose()
-
-  // 双侧三层流线后掠「凤翅护耳」（外战舰玄青绿主翼 + 古青铜锋利翼脊 + 内重枣红羽片）
-  const wingOuter = makeBevelPolygon(
-    [
-      [0.0, -0.14],
-      [0.18, -0.12],
-      [0.52, 0.2],
-      [0.78, 0.72],
-      [0.64, 0.92],
-      [0.28, 0.56],
-      [0.05, 0.2],
-    ],
-    0.085,
-    0.016,
-  )
-  const wingBronzeSpine = makeBevelPolygon(
-    [
-      [0.12, -0.13],
-      [0.22, -0.1],
-      [0.58, 0.22],
-      [0.84, 0.76],
-      [0.68, 0.98],
-      [0.58, 0.86],
-      [0.7, 0.7],
-      [0.46, 0.2],
-    ],
-    0.115,
-    0.014,
-  )
-  const wingInnerVane = makeBevelPolygon(
-    [
-      [0.04, -0.06],
-      [0.34, 0.18],
-      [0.58, 0.62],
-      [0.44, 0.68],
-      [0.18, 0.36],
-    ],
-    0.06,
-    0.012,
-  )
-
-  for (const side of [-1, 1] as const) {
-    const ex = side * 0.54
-    // 精密机械旋转耳鼓
-    senB.addCylinder(MAT_SLOT.OILED_GUNMETAL, 0.21, 0.21, 0.16, 12, {
-      pos: [ex, HY + 0.04, HZ - 0.05],
-      rot: [0, 0, Math.PI / 2],
-    })
-    senB.addTorus(MAT_SLOT.ANTIQUE_BRONZE, 0.165, 0.032, 6, 14, {
-      pos: [ex + side * 0.08, HY + 0.04, HZ - 0.05],
-      rot: [0, Math.PI / 2, 0],
-    })
-    senB.addCylinder(MAT_SLOT.COLD_STEEL, 0.07, 0.07, 0.2, 8, {
-      pos: [ex + side * 0.02, HY + 0.04, HZ - 0.05],
-      rot: [0, 0, Math.PI / 2],
-    })
-    // 流线后掠三层凤翅（rotY = side * +0.44 令双凤翅优雅锐利地向后上方展开！）
-    const wingPos: [number, number, number] = [side * 0.56, HY + 0.08, HZ - 0.09]
-    const wingRot: [number, number, number] = [-0.26, side * 0.44, 0]
-    senB.add(MAT_SLOT.ARMOR_MAIN, wingOuter, {
-      pos: wingPos,
-      rot: wingRot,
-      scale: [side, 1, 1],
-    })
-    senB.add(MAT_SLOT.ANTIQUE_BRONZE, wingBronzeSpine, {
-      pos: wingPos,
-      rot: wingRot,
-      scale: [side, 1, 1],
-    })
-    senB.add(MAT_SLOT.JUJUBE_RED, wingInnerVane, {
-      pos: [side * 0.53, HY + 0.06, HZ - 0.11],
-      rot: wingRot,
-      scale: [side, 1, 1],
-    })
-
-    // 颈部双联镀铬液压杆 + 暗紫铜高压缆束
-    senB.addHydraulicActuator(
-      [side * 0.36, 8.54, 0.28],
-      [side * 0.26, 9.1, 0.3],
-      0.065,
-      MAT_SLOT.OILED_GUNMETAL,
-    )
-    senB.addHydraulicHose(
-      [
-        [side * 0.42, 8.68, 0.08],
-        [side * 0.35, 8.92, -0.05],
-        [side * 0.25, 9.12, 0.06],
-      ],
-      0.042,
-      MAT_SLOT.COPPER_COIL,
-    )
-  }
-  wingOuter.dispose()
-  wingBronzeSpine.dispose()
-  wingInnerVane.dispose()
-
-  // 颈柱骨架
-  senB.addCylinder(MAT_SLOT.OILED_GUNMETAL, 0.28, 0.34, 0.68, 14, {
-    pos: [0, 8.88, HZ - 0.05],
-    aoMultiplier: 0.72,
-  })
-  const headSensors = senB.build()
-
-  return { headArmor, headVisor, headSensors }
-}

@@ -102,22 +102,23 @@ function createPacificRimArmorMaps(maxAnisotropy: number): {
     return (seed - 1) / 2147483646
   }
 
-  // ===== 1. 基底：多板块微妙明暗色差的战舰玄青绿冷轧钢板（如危险流浪者的船厂分块涂装！）=====
+  // ===== 1. 基底：多板块微妙明暗色差的墨玉绿冷轧钢板（JGR-001「武圣」主装甲色 #183C32！如危险流浪者的船厂分块涂装！）=====
   const hSeams = [0, 256, 512, 768]
   const vSeams = [0, 340, 680]
+  // JGR-001 新设定五色体系：主装甲 墨玉绿 #183C32（± 微妙船厂分块明暗差）
   const panelTones = [
-    '#1b332a',
-    '#172c24',
-    '#1f3930',
-    '#152821',
-    '#1c352b',
-    '#182e26',
-    '#1d372e',
-    '#14251f',
-    '#1a3128',
-    '#1e382e',
-    '#162a23',
-    '#193027',
+    '#183c32',
+    '#163a30',
+    '#1a3e34',
+    '#16392e',
+    '#1b3d33',
+    '#173b31',
+    '#193f35',
+    '#15362c',
+    '#183c33',
+    '#1a3b31',
+    '#17382e',
+    '#193c32',
   ]
   const vBounds = [0, 340, 680, S]
   const hBounds = [0, 256, 512, 768, S]
@@ -131,7 +132,7 @@ function createPacificRimArmorMaps(maxAnisotropy: number): {
       const tone = panelTones[pIdx++ % panelTones.length]
       const pg = cCtx.createLinearGradient(x0, y0, x0, y0 + ph)
       pg.addColorStop(0, tone)
-      pg.addColorStop(1, '#12221c')
+      pg.addColorStop(1, '#0f2820')
       cCtx.fillStyle = pg
       cCtx.fillRect(x0, y0, pw, ph)
     }
@@ -655,6 +656,11 @@ export interface JaegerMaterialSet {
   plasmaCore: THREE.MeshStandardMaterial
   visorEmissive: THREE.MeshStandardMaterial
   bladeEmissive: THREE.MeshStandardMaterial
+  dragonMaw: THREE.MeshStandardMaterial
+  dragonMawGlow: THREE.MeshStandardMaterial
+  dragonEye: THREE.MeshStandardMaterial
+  guandaoBlade: THREE.MeshStandardMaterial
+  guandaoEdge: THREE.MeshStandardMaterial
   paletteArray: THREE.Material[]
   hoverPaletteArray: THREE.Material[]
   selectPaletteArray: THREE.Material[]
@@ -698,9 +704,9 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
   } = createPacificRimArmorMaps(maxAnisotropy)
 
   const coreGlowTex = createRadialGlowTexture(
-    'rgba(255, 246, 214, 0.96)',
-    'rgba(255, 146, 36, 0.65)',
-    'rgba(196, 78, 16, 0.14)',
+    'rgba(255, 248, 226, 0.96)',
+    'rgba(233, 178, 60, 0.65)',
+    'rgba(166, 199, 181, 0.16)',
   )
   const slashTrailTex = createSlashTrailTexture()
   const shockwaveTex = createShockwaveDustTexture()
@@ -721,9 +727,9 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     envMapIntensity: 1.65,
   })
 
-  // === 2. 次级装甲：更深沉战舰玄青钢板 ===
+  // === 2. 次级装甲：深枪铁 #202629（色图冷轧钢板 × 冷灰乘色，渲染为低饱和深枪铁副甲！）===
   const armorSecondary = new THREE.MeshStandardMaterial({
-    color: '#c2d1cb',
+    color: '#ffa1d1', // × 墨玉绿贴图 ≈ 深枪铁 #202629（中性冷铁灰，乘色仅为通道配平）
     map: colorMap,
     metalness: 1.0,
     metalnessMap,
@@ -751,9 +757,9 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     envMapIntensity: 1.85,
   })
 
-  // === 4. 冷钢弯月刀身、镀铬液压活塞杆与 16 叶钛钢涡轮扇叶 ===
+  // === 4. 青绿冷钢：弯月刀身主体（青绿色金属）、镀铬液压活塞杆与 16 叶钛钢涡轮扇叶 ===
   const coldSteel = new THREE.MeshStandardMaterial({
-    color: '#b6c2ce',
+    color: '#a3bbb0',
     metalness: 0.96,
     roughness: 0.42, // × bareMetalRoughnessMap ≈ 0.21 锋利冷钢高光！
     roughnessMap: bareMetalRoughnessMap,
@@ -765,9 +771,9 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     envMapIntensity: 2.0,
   })
 
-  // === 5. 锻造古青铜金：冲天盔冠/凤翅/兽首吞肩/护心镜/龙首护手（沉稳锻造青铜金，严禁亮黄！）===
+  // === 5. 鎏金 #B18A42：冲天盔冠/凤翅/兽首吞肩/护心镜/龙首护手（沉稳锻造鎏金，严禁亮黄塑料金！）===
   const antiqueBronze = new THREE.MeshStandardMaterial({
-    color: '#9b7738',
+    color: '#b18a42',
     metalness: 0.9,
     roughness: 0.54, // × bareMetalRoughnessMap ≈ 0.28 沉稳古铜锻造光泽！
     roughnessMap: bareMetalRoughnessMap,
@@ -777,11 +783,15 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     depthWrite: true,
     vertexColors: true,
     envMapIntensity: 1.82,
+    // 紧贴装甲表面的鎏金装饰条沿深度略微前推，配合几何法线间距根治 Z-fighting
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   })
 
-  // === 6. 关公“重枣面”与机械披风内衬（参考暴风赤红金属深朱红漆面质感）===
+  // === 6. 机械披风主面料与朱红内衬：暗赤红 #801F27（厚重暗赤红重甲漆面质感）===
   const jujubeRed = new THREE.MeshStandardMaterial({
-    color: '#7a1919',
+    color: '#801f27',
     metalness: 0.54,
     roughness: 0.64,
     roughnessMap: bareMetalRoughnessMap,
@@ -791,6 +801,9 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     depthWrite: true,
     vertexColors: true,
     envMapIntensity: 1.48,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   })
 
   // === 7. 胸口反应堆深腔电磁感应紫铜线圈 ===
@@ -817,32 +830,92 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     envMapIntensity: 0.65,
   })
 
-  // === 9~11. 自发光核心、丹凤眼与等离子热能刀刃 ===
+  // === 9~11. 自发光「青龙衔珠」暖金核心、狭长红色光学目镜与青玉色能源刀刃 ===
+  // 胸口青龙衔珠反应堆最内层：高亮度暖金色能源光（辅助光源暖金）
   const plasmaCore = new THREE.MeshStandardMaterial({
-    color: '#fff6da',
-    emissive: '#ff8e1e',
-    emissiveIntensity: 3.5,
+    color: '#fff3d2',
+    emissive: '#e9b23c',
+    emissiveIntensity: 2.4,
     metalness: 0.05,
     roughness: 0.1,
     toneMapped: false,
   })
 
+  // 头部狭长锐利红色光学传感器（新设定：红色狭长丹凤目镜，严禁粉白过曝）
   const visorEmissive = new THREE.MeshStandardMaterial({
-    color: '#fff7d4',
-    emissive: '#ffb020',
-    emissiveIntensity: 3.4,
+    color: '#ff7a36',
+    emissive: '#d92a0a',
+    emissiveIntensity: 1.7,
     metalness: 0.08,
     roughness: 0.1,
+    toneMapped: true,
+  })
+
+  // 青龙偃月刀：暖金琥珀能源刃口（对照设定图刀刃细节：凸侧贴边暖金发光，杜绝「荧光棒」过曝）
+  const bladeEmissive = new THREE.MeshStandardMaterial({
+    color: '#ffd98a',
+    emissive: '#f5a623',
+    emissiveIntensity: 1.05,
+    metalness: 0.9,
+    roughness: 0.22,
+    toneMapped: true,
+  })
+
+  // === 12~14. 左肩青龙龙首专用：暗猩红口腔 / 熔岩红内层核心 / 猩红电子龙眼 ===
+  const dragonMaw = new THREE.MeshStandardMaterial({
+    color: '#7a0c0c',
+    metalness: 0.4,
+    roughness: 0.5,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    envMapIntensity: 1.05,
+  })
+
+  const dragonMawGlow = new THREE.MeshStandardMaterial({
+    color: '#3a0606',
+    emissive: '#cc1111',
+    emissiveIntensity: 0.7,
+    metalness: 0.2,
+    roughness: 0.5,
+    toneMapped: true,
+  })
+
+  const dragonEye = new THREE.MeshStandardMaterial({
+    color: '#ff2222',
+    emissive: '#ff0000',
+    emissiveIntensity: 1.5,
+    metalness: 0.08,
+    roughness: 0.16,
     toneMapped: false,
   })
 
-  const bladeEmissive = new THREE.MeshStandardMaterial({
-    color: '#ffe6bd',
-    emissive: '#ff5c10',
-    emissiveIntensity: 3.2,
-    metalness: 0.15,
-    roughness: 0.15,
-    toneMapped: false,
+  // === 15~16. 青龙偃月刀专用：深墨绿冷铁暗钢刀身 + 寒光冷银开刃区 ===
+  const guandaoBlade = new THREE.MeshStandardMaterial({
+    color: 0x182620,
+    emissive: 0x0a1a12,
+    emissiveIntensity: 0.28,
+    metalness: 0.85,
+    roughness: 0.35,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.34, 0.34),
+    transparent: false,
+    depthWrite: true,
+    vertexColors: false,
+    envMapIntensity: 2.1,
+  })
+
+  const guandaoEdge = new THREE.MeshStandardMaterial({
+    color: 0xd8e2eb,
+    metalness: 0.96,
+    roughness: 0.14,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    transparent: false,
+    depthWrite: true,
+    envMapIntensity: 2.35,
   })
 
   // 胸口核能涡轮炉高反光弧形光学防护罩（通透低雾度，绝不糊化机械八卦与太极 S 曲线！）
@@ -857,7 +930,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
   })
 
   const coreHaloShellMat = new THREE.MeshBasicMaterial({
-    color: '#ff982e',
+    color: '#e9b23c',
     transparent: true,
     opacity: 0.34,
     blending: THREE.AdditiveBlending,
@@ -865,9 +938,9 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
   })
 
   const bladeHaloMat = new THREE.MeshBasicMaterial({
-    color: '#ff6f1a',
+    color: '#cfe4ff',
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.1,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -875,7 +948,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
 
   const reactorGlowSpriteMat = new THREE.SpriteMaterial({
     map: coreGlowTex,
-    color: '#ffb44c',
+    color: '#ffd67e',
     transparent: true,
     opacity: 0.54,
     blending: THREE.AdditiveBlending,
@@ -884,7 +957,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
 
   const slashTrailMat = new THREE.MeshBasicMaterial({
     map: slashTrailTex,
-    color: '#ff8e28',
+    color: '#b7e3cc',
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
@@ -894,7 +967,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
 
   const shockwaveMat = new THREE.MeshBasicMaterial({
     map: shockwaveTex,
-    color: '#ffb35c',
+    color: '#ffe2a8',
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -913,6 +986,11 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     plasmaCore,
     visorEmissive,
     bladeEmissive,
+    dragonMaw,
+    dragonMawGlow,
+    dragonEye,
+    guandaoBlade,
+    guandaoEdge,
   ]
 
   const hoverPaletteArray = paletteArray.map((m) =>
@@ -946,7 +1024,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
   const ghostSelectPaletteArray = paletteArray.map(() => ghostSelectMat)
 
   const edgeLineMaterial = new THREE.LineBasicMaterial({
-    color: '#1b332a',
+    color: '#183c32',
   })
 
   const allMaterials: THREE.Material[] = [
@@ -977,6 +1055,11 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     plasmaCore,
     visorEmissive,
     bladeEmissive,
+    dragonMaw,
+    dragonMawGlow,
+    dragonEye,
+    guandaoBlade,
+    guandaoEdge,
     paletteArray,
     hoverPaletteArray,
     selectPaletteArray,
@@ -1034,16 +1117,16 @@ export function updateGlowVisuals(
   shockwaveOpacity: number,
 ) {
   mats.plasmaCore.emissiveIntensity =
-    (0.2 + 3.4 * coreIgnition + flashBoost * 1.4) * pulse
+    (0.2 + 2.4 * coreIgnition + flashBoost * 1.0) * pulse
   mats.visorEmissive.emissiveIntensity =
-    (0.25 + 2.9 * sensorGlow + flashBoost * 0.7) * (0.94 + 0.06 * pulse)
+    (0.2 + 1.7 * sensorGlow + flashBoost * 0.5) * (0.94 + 0.06 * pulse)
   mats.bladeEmissive.emissiveIntensity =
-    0.55 + 2.65 * bladeHeat + flashBoost * 1.5
+    0.16 + 0.7 * bladeHeat + flashBoost * 0.5
   mats.coreHaloShellMat.opacity =
-    Math.min(0.68, 0.28 * coreIgnition + flashBoost * 0.24) * pulse
+    Math.min(0.5, 0.22 * coreIgnition + flashBoost * 0.2) * pulse
   mats.reactorGlowSpriteMat.opacity =
-    Math.min(0.56, 0.34 * coreIgnition + flashBoost * 0.22) * pulse
-  mats.bladeHaloMat.opacity = Math.min(0.55, 0.14 + 0.24 * bladeHeat)
+    Math.min(0.4, 0.26 * coreIgnition + flashBoost * 0.18) * pulse
+  mats.bladeHaloMat.opacity = Math.min(0.18, 0.03 + 0.06 * bladeHeat)
   mats.slashTrailMat.opacity = Math.min(0.88, Math.max(0, slashOpacity * 0.85))
   mats.shockwaveMat.opacity = Math.min(
     0.9,

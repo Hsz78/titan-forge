@@ -19,6 +19,11 @@ export const MAT_SLOT = {
   PLASMA_CORE: 8,     // 胸口八卦太极核能炉琥珀金高亮核心
   VISOR_EMISSIVE: 9,  // 关公狭长上挑炽金丹凤眼目镜
   BLADE_EMISSIVE: 10, // 青龙偃月大刀炽橙色等离子热能刃口
+  DRAGON_MAW: 11,     // 左肩龙首暗猩红散热口腔内壁 #7a0c0c
+  DRAGON_MAW_GLOW: 12,// 左肩龙首口腔内层熔岩红自发光核心 #cc1111
+  DRAGON_EYE: 13,     // 左肩龙首深嵌猩红电子龙眼 #ff2222
+  GUANDAO_BLADE: 14,  // 青龙偃月刀身：深墨绿冷铁暗钢 #182620
+  GUANDAO_EDGE: 15,   // 青龙偃月刀开刃区：寒光冷银精钢 #d8e2eb
 } as const
 
 export type MatSlotIndex = (typeof MAT_SLOT)[keyof typeof MAT_SLOT]

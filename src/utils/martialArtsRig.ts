@@ -221,6 +221,18 @@ function smoothstep01(u: number): number {
   return t * t * (3 - 2 * t)
 }
 
+/** 爆发前段：由静止急速加速（easeInQuart），制造蓄力后的雷霆爆发。 */
+function easeInQuart(u: number): number {
+  const t = clamp01(u)
+  return t * t * t * t
+}
+
+/** 力竭回正段：极快脱离打击点后缓慢收势（easeOutCubic），呈现液压阻尼缓冲。 */
+function easeOutCubic(u: number): number {
+  const inv = 1 - clamp01(u)
+  return 1 - inv * inv * inv
+}
+
 interface PoseStage {
   t: number
   pose: Partial<RigPose>
@@ -337,14 +349,15 @@ export const SALUTE_STAGES: PoseStage[] = [
       hipRRz: -0.03,
       kneeRRx: 0.44,
       ankleRRx: -0.22,
-      armLRx: -0.84,
-      armLRy: 0.98,
-      armLRz: 0.3,
-      elbowLRx: -1.32,
-      armRRx: -0.84,
-      armRRy: -0.98,
-      armRRz: -0.3,
-      elbowRRx: -1.32,
+      // 抱拳礼：肩先前抬外展，肘部保持在胸甲前方 Z>1.3，再向内合抱，杜绝小臂穿胸
+      armLRx: -0.58,
+      armLRy: 1.2,
+      armLRz: -0.05,
+      elbowLRx: -1.62,
+      armRRx: -0.58,
+      armRRy: -1.2,
+      armRRz: 0.05,
+      elbowRRx: -1.62,
       weaponAttach: 0.0,
       rightHandOnShaft: 0.0,
       leftHandOnShaft: 0.0,
@@ -366,14 +379,15 @@ export const SALUTE_STAGES: PoseStage[] = [
       hipRRz: -0.03,
       kneeRRx: 0.4,
       ankleRRx: -0.2,
-      armLRx: -0.84,
-      armLRy: 0.98,
-      armLRz: 0.3,
-      elbowLRx: -1.32,
-      armRRx: -0.84,
-      armRRy: -0.98,
-      armRRz: -0.3,
-      elbowRRx: -1.32,
+      // 抱拳礼：肩先前抬外展，肘部保持在胸甲前方 Z>1.3，再向内合抱，杜绝小臂穿胸
+      armLRx: -0.58,
+      armLRy: 1.2,
+      armLRz: -0.05,
+      elbowLRx: -1.62,
+      armRRx: -0.58,
+      armRRy: -1.2,
+      armRRz: 0.05,
+      elbowRRx: -1.62,
       weaponAttach: 0.0,
       rightHandOnShaft: 0.0,
       leftHandOnShaft: 0.0,
@@ -881,7 +895,16 @@ function sampleTrackValue(
   const s0 = stages[idx]
   const s1 = stages[Math.min(idx + 1, stages.length - 1)]
   const span = Math.max(1e-4, s1.t - s0.t)
-  const k = smoothstep01((cyc - s0.t) / span)
+  const u = (cyc - s0.t) / span
+  // 非线性力量节奏：劈向打击帧用 easeInQuart 极速爆发；离开打击帧用 easeOutCubic 液压缓冲回正。
+  const endImpact = (s1.pose.impactFlash ?? 0)
+  const startImpact = (s0.pose.impactFlash ?? 0)
+  const k =
+    endImpact > 0.5
+      ? easeInQuart(u)
+      : startImpact > 0.5
+        ? easeOutCubic(u)
+        : smoothstep01(u)
   const v0 = (s0.pose[key] as number | undefined) ?? ZERO_RIG_POSE[key]
   const v1 = (s1.pose[key] as number | undefined) ?? ZERO_RIG_POSE[key]
   return v0 + (v1 - v0) * k
@@ -937,7 +960,12 @@ export class MartialArtsSpringRig {
     worldTime: number,
     rawDelta: number,
   ) {
-    const dt = Math.min(Math.max(rawDelta, 1e-4), 0.05)
+    // 真实帧间隔（上限 0.12s，覆盖 8fps 极低帧率）。动作必须在真实时间里推进：
+    // 若把 dt 直接钳到 1/60，低帧率机器上整套动作会变成 1/4 慢放、看起来像「崩坏」。
+    const rawDt = Math.min(Math.max(rawDelta, 1e-4), 0.12)
+    // 弹簧为显式积分，需按 ≤1/60s 细分步长保证数值稳定；细分只影响精度，不改变真实推进时间。
+    const subSteps = Math.max(1, Math.ceil(rawDt / (1 / 60)))
+    const dt = rawDt / subSteps
 
     if (mode === 'inspect') {
       Object.assign(this.target, ZERO_RIG_POSE)
@@ -979,15 +1007,17 @@ export class MartialArtsSpringRig {
       this.target.pelvisY += breath * 0.35
     }
 
-    for (const k of POSE_KEYS) {
-      const { omega, zeta } = CHAIN_SPRING[KEY_TO_CHAIN[k]]
-      const x = this.pose[k]
-      const v = this.vel[k]
-      const t = this.target[k]
-      const acc = omega * omega * (t - x) - 2 * zeta * omega * v
-      const nextV = v + acc * dt
-      this.vel[k] = nextV
-      this.pose[k] = x + nextV * dt
+    for (let s = 0; s < subSteps; s++) {
+      for (const k of POSE_KEYS) {
+        const { omega, zeta } = CHAIN_SPRING[KEY_TO_CHAIN[k]]
+        const x = this.pose[k]
+        const v = this.vel[k]
+        const t = this.target[k]
+        const acc = omega * omega * (t - x) - 2 * zeta * omega * v
+        const nextV = v + acc * dt
+        this.vel[k] = nextV
+        this.pose[k] = x + nextV * dt
+      }
     }
 
     if (this.pose.shockwave > 0.45 && this.prevShockTrigger <= 0.45) {
@@ -995,7 +1025,7 @@ export class MartialArtsSpringRig {
     }
     this.prevShockTrigger = this.pose.shockwave
     if (this.shockwaveProgress > 0) {
-      this.shockwaveProgress += dt * 1.15
+      this.shockwaveProgress += rawDt * 1.15
       if (this.shockwaveProgress >= 1) {
         this.shockwaveProgress = 0
       }
@@ -1012,12 +1042,15 @@ export class MartialArtsSpringRig {
       omega: number,
       zeta: number,
     ) => {
-      const x = this.secondary[key]
-      const v = this.secVel[key]
-      const acc = omega * omega * (driveTarget - x) - 2 * zeta * omega * v
-      const nv = v + acc * dt
-      this.secVel[key] = nv
-      this.secondary[key] = x + nv * dt
+      // 与主弹簧一致：按细分步长积分，低帧率下依然按真实时间收敛，不会慢放漂移。
+      for (let s = 0; s < subSteps; s++) {
+        const x = this.secondary[key]
+        const v = this.secVel[key]
+        const acc = omega * omega * (driveTarget - x) - 2 * zeta * omega * v
+        const nv = v + acc * dt
+        this.secVel[key] = nv
+        this.secondary[key] = x + nv * dt
+      }
     }
 
     // 4A. 五绺机械长髯：强制防穿胸前倾角补偿（100% 悬于胸甲前方！）
@@ -1132,3 +1165,8 @@ export function computeAdaptiveSkirtAngles(
   const rearRx = 0.08 + maxBackLeg * 0.78 + (sec?.skirtRearLag ?? 0)
   return { frontRx, leftRx, leftRz, rightRx, rightRz, rearRx }
 }
+
+
+
+
+
