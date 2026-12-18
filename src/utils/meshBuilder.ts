@@ -24,6 +24,7 @@ export const MAT_SLOT = {
   DRAGON_EYE: 13,     // 左肩龙首深嵌猩红电子龙眼 #ff2222
   GUANDAO_BLADE: 14,  // 青龙偃月刀身：深墨绿冷铁暗钢 #182620
   GUANDAO_EDGE: 15,   // 青龙偃月刀开刃区：寒光冷银精钢 #d8e2eb
+  BEARD_STEEL: 16,    // 关公柳叶长髯：深乌黑拉丝暗钢 #15181e
 } as const
 
 export type MatSlotIndex = (typeof MAT_SLOT)[keyof typeof MAT_SLOT]

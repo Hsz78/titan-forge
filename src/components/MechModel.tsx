@@ -14,6 +14,11 @@ import {
   createCompiledJgr001Assemblies,
 } from '../utils/jaegerGeometries'
 import {
+  BEARD_FAN_ANGLES,
+  BEARD_LENGTH_SCALES,
+  BEARD_WIDTH_SCALES,
+} from '../utils/headGeometry'
+import {
   computeUnifiedGuanDaoPose,
   solveArmShaftIK,
   type ArmIKResult,
@@ -104,8 +109,6 @@ const PRIMARY_SHADOW_PARTS = new Set<JgrPartId>([
 ])
 
 const BEARD_INDICES = [0, 1, 2, 3, 4, 5, 6] as const
-const BEARD_LENGTH_SCALES = [0.76, 0.86, 0.95, 1.05, 0.95, 0.86, 0.76] as const
-const BEARD_WIDTH_SCALES = [0.8, 0.9, 0.97, 1.0, 0.97, 0.9, 0.8] as const
 const BEARD_CENTER_INDEX = (BEARD_INDICES.length - 1) / 2
 const PLUME_INDICES = [0, 1] as const
 const CAPE_INDICES = [0, 1, 2, 3, 4] as const
@@ -1741,6 +1744,11 @@ export const MechModel = memo(function MechModel({
                                                 bPos[1],
                                                 bPos[2],
                                               ]}
+                                              rotation={[
+                                                0,
+                                                0,
+                                                BEARD_FAN_ANGLES[idx],
+                                              ]}
                                               scale={[widthS, lenS, 1]}
                                             >
                                               <group
@@ -1762,6 +1770,19 @@ export const MechModel = memo(function MechModel({
                                                   frustumCulled={false}
                                                   raycast={NOOP_RAYCAST}
                                                 />
+                                                {idx ===
+                                                  BEARD_CENTER_INDEX && (
+                                                  <mesh
+                                                    geometry={
+                                                      assemblies.beardInlayUpperGeo
+                                                    }
+                                                    material={
+                                                      mats.paletteArray
+                                                    }
+                                                    frustumCulled={false}
+                                                    raycast={NOOP_RAYCAST}
+                                                  />
+                                                )}
                                                 <group
                                                   position={[
                                                     assemblies
@@ -1794,23 +1815,21 @@ export const MechModel = memo(function MechModel({
                                                       frustumCulled={false}
                                                       raycast={NOOP_RAYCAST}
                                                     />
+                                                    {idx ===
+                                                      BEARD_CENTER_INDEX && (
+                                                      <mesh
+                                                        geometry={
+                                                          assemblies.beardInlayLowerGeo
+                                                        }
+                                                        material={
+                                                          mats.paletteArray
+                                                        }
+                                                        frustumCulled={false}
+                                                        raycast={NOOP_RAYCAST}
+                                                      />
+                                                    )}
                                                   </group>
                                                 </group>
-                                                {(idx === 0 ||
-                                                  idx ===
-                                                    BEARD_INDICES.length -
-                                                      1) && (
-                                                  <mesh
-                                                    geometry={
-                                                      assemblies.beardRingGeo
-                                                    }
-                                                    material={
-                                                      mats.paletteArray
-                                                    }
-                                                    frustumCulled={false}
-                                                    raycast={NOOP_RAYCAST}
-                                                  />
-                                                )}
                                               </group>
                                             </group>
                                           )

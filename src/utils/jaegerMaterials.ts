@@ -661,6 +661,7 @@ export interface JaegerMaterialSet {
   dragonEye: THREE.MeshStandardMaterial
   guandaoBlade: THREE.MeshStandardMaterial
   guandaoEdge: THREE.MeshStandardMaterial
+  beardSteel: THREE.MeshStandardMaterial
   paletteArray: THREE.Material[]
   hoverPaletteArray: THREE.Material[]
   selectPaletteArray: THREE.Material[]
@@ -755,6 +756,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     depthWrite: true,
     vertexColors: true,
     envMapIntensity: 1.85,
+    side: THREE.DoubleSide,
   })
 
   // === 4. 青绿冷钢：弯月刀身主体（青绿色金属）、镀铬液压活塞杆与 16 叶钛钢涡轮扇叶 ===
@@ -783,6 +785,8 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     depthWrite: true,
     vertexColors: true,
     envMapIntensity: 1.82,
+    // 双面渲染：镜像翎羽 / 天线以 scale.x = -1 克隆时法线翻转不发黑
+    side: THREE.DoubleSide,
     // 紧贴装甲表面的鎏金装饰条沿深度略微前推，配合几何法线间距根治 Z-fighting
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -841,14 +845,14 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     toneMapped: false,
   })
 
-  // 头部狭长锐利红色光学传感器（新设定：红色狭长丹凤目镜，严禁粉白过曝）
+  // 头部狭长锐利炽金目镜：#ffaa22 琥珀金自发光，杜绝粉白发灰
   const visorEmissive = new THREE.MeshStandardMaterial({
-    color: '#ff7a36',
-    emissive: '#d92a0a',
-    emissiveIntensity: 1.7,
+    color: '#ffcc66',
+    emissive: '#ffaa22',
+    emissiveIntensity: 1.8,
     metalness: 0.08,
     roughness: 0.1,
-    toneMapped: true,
+    toneMapped: false,
   })
 
   // 青龙偃月刀：暖金琥珀能源刃口（对照设定图刀刃细节：凸侧贴边暖金发光，杜绝「荧光棒」过曝）
@@ -916,6 +920,20 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     transparent: false,
     depthWrite: true,
     envMapIntensity: 2.35,
+  })
+
+  // === 17. 关公柳叶长髯专用：深乌黑拉丝暗钢 #15181e，光滑连续流线高光 ===
+  const beardSteel = new THREE.MeshStandardMaterial({
+    color: 0x15181e,
+    metalness: 0.78,
+    roughness: 0.3,
+    normalMap: bareMetalNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    transparent: false,
+    depthWrite: true,
+    vertexColors: true,
+    envMapIntensity: 1.75,
+    side: THREE.DoubleSide,
   })
 
   // 胸口核能涡轮炉高反光弧形光学防护罩（通透低雾度，绝不糊化机械八卦与太极 S 曲线！）
@@ -991,6 +1009,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     dragonEye,
     guandaoBlade,
     guandaoEdge,
+    beardSteel,
   ]
 
   const hoverPaletteArray = paletteArray.map((m) =>
@@ -1060,6 +1079,7 @@ export function createJaegerMaterials(maxAnisotropy = 8): JaegerMaterialSet {
     dragonEye,
     guandaoBlade,
     guandaoEdge,
+    beardSteel,
     paletteArray,
     hoverPaletteArray,
     selectPaletteArray,

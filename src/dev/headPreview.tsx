@@ -1,9 +1,13 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createRoot } from 'react-dom/client'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { useMemo } from 'react'
 import { MAT_SLOT } from '../utils/meshBuilder'
 import {
+  BEARD_FAN_ANGLES,
+  BEARD_LENGTH_SCALES,
+  BEARD_WIDTH_SCALES,
   buildGuanYuWarBeard,
   buildGuanYuWarHelm,
 } from '../utils/headGeometry'
@@ -19,25 +23,26 @@ const COLORS: Record<number, string> = {
   [MAT_SLOT.COPPER_COIL]: '#8f3a26',
   [MAT_SLOT.DARK_CAVITY]: '#0b1014',
   [MAT_SLOT.PLASMA_CORE]: '#ffd98a',
-  [MAT_SLOT.VISOR_EMISSIVE]: '#ff5a24',
+  [MAT_SLOT.VISOR_EMISSIVE]: '#ffb347',
   [MAT_SLOT.BLADE_EMISSIVE]: '#ffd98a',
   [MAT_SLOT.DRAGON_MAW]: '#7a0c0c',
   [MAT_SLOT.DRAGON_MAW_GLOW]: '#cc1111',
   [MAT_SLOT.DRAGON_EYE]: '#ff2222',
   [MAT_SLOT.GUANDAO_BLADE]: '#182620',
   [MAT_SLOT.GUANDAO_EDGE]: '#d8e2eb',
+  [MAT_SLOT.BEARD_STEEL]: '#15181e',
 }
 
 const VIEWS: Record<string, { p: [number, number, number]; t: [number, number, number] }> = {
-  front: { p: [0.02, 9.86, 4.7], t: [0, 9.82, 0.32] },
-  face: { p: [0.02, 9.56, 2.9], t: [0, 9.53, 0.4] },
-  crown: { p: [0.02, 10.32, 3.5], t: [0, 10.1, -0.12] },
-  beard: { p: [0.05, 8.78, 4.3], t: [0, 8.78, 0.55] },
-  q: { p: [3.1, 9.98, 4.2], t: [0, 9.82, 0.25] },
-  side: { p: [4.9, 9.92, 0.9], t: [0, 9.86, 0.0] },
-  back: { p: [2.8, 10.12, -4.2], t: [0, 9.86, 0.05] },
-  top: { p: [0.02, 11.7, 2.7], t: [0, 9.96, -0.12] },
-  bust: { p: [0.5, 9.5, 8.2], t: [0, 9.35, 0.38] },
+  front: { p: [0.02, 9.95, 8.6], t: [0, 9.92, 0.15] },
+  face: { p: [0.02, 9.56, 4.4], t: [0, 9.54, 0.3] },
+  crown: { p: [0.02, 10.42, 6.2], t: [0, 10.02, -0.12] },
+  beard: { p: [1.3, 9.22, 5.25], t: [0, 9.1, 0.72] },
+  q: { p: [6.2, 10.2, 6.6], t: [0, 9.92, 0.05] },
+  side: { p: [9.4, 10.0, 1.2], t: [0, 9.92, 0.0] },
+  back: { p: [5.0, 10.35, -8.4], t: [0, 9.92, 0.0] },
+  top: { p: [0.02, 13.6, 4.6], t: [0, 9.95, -0.15] },
+  bust: { p: [0.5, 9.5, 10.6], t: [0, 9.15, 0.3] },
 }
 
 function CameraRig({
@@ -57,7 +62,6 @@ function CameraRig({
 }
 
 const VIEW = new URLSearchParams(location.search).get('view') ?? 'front'
-
 function Head() {
 
   const { head, beard, plumes, materials } = useMemo(() => {
@@ -106,7 +110,8 @@ function Head() {
         upper: beardBundle.upperGeo,
         lower: beardBundle.lowerGeo,
         lowerOffset: beardBundle.lowerOffset,
-        ring: beardBundle.ringGeo,
+        inlayUpper: beardBundle.inlayUpperGeo,
+        inlayLower: beardBundle.inlayLowerGeo,
       },
       plumes: JGR_PIVOTS.plumeMounts,
       materials: mats,
@@ -119,15 +124,19 @@ function Head() {
       <mesh geometry={head.visor} material={materials} />
       <mesh geometry={head.sensors} material={materials} />
       {JGR_PIVOTS.beardMounts.map((bPos, idx) => {
-        const lenS = [0.62, 0.78, 0.92, 1.04, 0.92, 0.78, 0.62][idx]
-        const widthS = [0.7, 0.85, 0.95, 1.0, 0.95, 0.85, 0.7][idx]
+        const lenS = BEARD_LENGTH_SCALES[idx]
+        const widthS = BEARD_WIDTH_SCALES[idx]
         return (
           <group
             key={`beard_${idx}`}
             position={[bPos[0], bPos[1], bPos[2]]}
+            rotation={[0, 0, BEARD_FAN_ANGLES[idx]]}
             scale={[widthS, lenS, 1]}
           >
             <mesh geometry={beard.upper} material={materials} />
+            {idx === 3 && (
+              <mesh geometry={beard.inlayUpper} material={materials} />
+            )}
             <group
               position={[
                 beard.lowerOffset[0],
@@ -136,10 +145,10 @@ function Head() {
               ]}
             >
               <mesh geometry={beard.lower} material={materials} />
+              {idx === 3 && (
+                <mesh geometry={beard.inlayLower} material={materials} />
+              )}
             </group>
-            {(idx === 0 || idx === 6) && (
-              <mesh geometry={beard.ring} material={materials} />
-            )}
           </group>
         )
       })}

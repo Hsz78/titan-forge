@@ -67,15 +67,15 @@ export const JGR_PIVOTS = {
   skirtLeft: [-1.28, 5.48, 0.02] as const,
   skirtRight: [1.28, 5.48, 0.02] as const,
   skirtRear: [0, 5.46, -0.86] as const,
-  // 七绺聚拢机械长髯：三排错层挂点（中排前探、两翼后收），中央最长、两翼递减，根部深嵌下颌束髯托
+  // 柳叶长髯七片三层挂点：沿下巴弧形排布（中低侧高、中前侧后），根部藏于下巴饰条内，梢端扇形收拢聚合
   beardMounts: [
-    [-0.24, 9.112, 0.782],
-    [-0.16, 9.106, 0.815],
-    [-0.08, 9.1, 0.844],
-    [0.0, 9.096, 0.866],
-    [0.08, 9.1, 0.844],
-    [0.16, 9.106, 0.815],
-    [0.24, 9.112, 0.782],
+    [-0.168, 9.122, 0.598],
+    [-0.114, 9.086, 0.612],
+    [-0.06, 9.058, 0.632],
+    [0.0, 9.044, 0.652],
+    [0.06, 9.058, 0.632],
+    [0.114, 9.086, 0.612],
+    [0.168, 9.122, 0.598],
   ] as readonly (readonly [number, number, number])[],
   // 左右两根冲天雉尾翎挂点（盔后上方，可做双段柔性弧线摆动）
   plumeMounts: GUANYU_PLUME_MOUNTS,
@@ -472,13 +472,14 @@ function addGuandaoFang(
 
 export interface CompiledJgr001Assemblies {
   staticParts: Record<JgrPartId, THREE.BufferGeometry>
-  /** 标志性「七绺机械长髯」2 节前弧垂落铰接骨节（100% 位于胸甲前方绝不穿模！） */
+  /** 标志性「三层柳叶长髯」2 节垂坠铰接（平滑曲面，100% 位于胸甲前方绝不穿模） */
   beardUpperGeo: THREE.BufferGeometry
   beardLowerGeo: THREE.BufferGeometry
   beardLowerOffset: readonly [number, number, number]
-  /** 最外侧主髯中下段极细暗金锁环 */
-  beardRingGeo: THREE.BufferGeometry
-  /** 左右冲天雉尾翎（上段 + 梢段，局部坐标，供双段柔性摆动） */
+  /** 中央主髯表面极细纵向暗金微纹（随主髯摆动的上下节） */
+  beardInlayUpperGeo: THREE.BufferGeometry
+  beardInlayLowerGeo: THREE.BufferGeometry
+  /** 左右细长雉鸡翎（上段 + 梢段，右侧 +X 构建，左侧以 scale.x = -1 镜像） */
   plumeUpperGeo: THREE.BufferGeometry
   plumeLowerGeo: THREE.BufferGeometry
   plumeLowerOffset: readonly [number, number, number]
@@ -857,12 +858,13 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
   const plumeLowerGeo = headBundle.plumeLowerGeo
   const plumeLowerOffset = headBundle.plumeLowerOffset
 
-  // 五绺乌钢美髯：多层聚合流线髯束，前拱避开领口后顺胸甲垂落（取代斜插硬直圆管！）
+  // 柳叶长髯：三层聚合平滑曲面，上宽下尖、下端顺胸甲前弧轻扬
   const beardBundle = buildGuanYuWarBeard()
   const beardUpperGeo = beardBundle.upperGeo
   const beardLowerGeo = beardBundle.lowerGeo
   const beardLowerOffset = beardBundle.lowerOffset
-  const beardRingGeo = beardBundle.ringGeo
+  const beardInlayUpperGeo = beardBundle.inlayUpperGeo
+  const beardInlayLowerGeo = beardBundle.inlayLowerGeo
 
   // =========================================================================
   // 2. TORSO（倒三角英雄重工胸甲 + 精密硬表面机械八卦核心 + 360° 全包裹叠层腹甲与玉带）
@@ -2371,7 +2373,8 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     ...Object.values(staticParts),
     beardUpperGeo,
     beardLowerGeo,
-    beardRingGeo,
+    beardInlayUpperGeo,
+    beardInlayLowerGeo,
     plumeUpperGeo,
     plumeLowerGeo,
     turbineBlades,
@@ -2404,7 +2407,8 @@ export function createCompiledJgr001Assemblies(): CompiledJgr001Assemblies {
     beardUpperGeo,
     beardLowerGeo,
     beardLowerOffset,
-    beardRingGeo,
+    beardInlayUpperGeo,
+    beardInlayLowerGeo,
     plumeUpperGeo,
     plumeLowerGeo,
     plumeLowerOffset,
